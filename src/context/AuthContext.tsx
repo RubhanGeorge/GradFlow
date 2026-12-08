@@ -64,6 +64,19 @@ export const PERSONAL_EMAIL_PROVIDERS = [
 export const RESTRICTED_ERROR_MESSAGE = 
   "Access Restricted: Please use your official institutional email address (e.g., yourname@cmrit.ac.in). Personal email providers like Gmail are not permitted.";
 
+function getAuthErrorMessage(error: unknown, fallback: string): string {
+  const code = error && typeof error === 'object' && 'code' in error
+    ? String(error.code)
+    : '';
+
+  if (code === 'auth/unauthorized-domain') {
+    const hostname = typeof window === 'undefined' ? 'this site' : window.location.hostname;
+    return `Firebase Authentication has not authorized ${hostname}. Add this hostname under Authentication > Settings > Authorized domains.`;
+  }
+
+  return error instanceof Error ? error.message : fallback;
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -189,6 +202,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Sync user profile with Firestore users collection
   const syncUserMetadata = async (user: User, domain: string, customName?: string, profile?: { branch?: string; year?: string; usn?: string }) => {
+    let operation = OperationType.GET;
+    let path = `users/${user.uid}`;
     try {
       const userRef = doc(db, 'users', user.uid);
       const userDoc = await getDoc(userRef);
@@ -209,8 +224,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       if (!userDoc.exists()) {
+        operation = OperationType.CREATE;
         await setDoc(userRef, profileData, { merge: true });
       } else {
+        operation = OperationType.UPDATE;
         await setDoc(userRef, {
           lastLoginAt: serverTimestamp(),
           ...(profile?.branch ? { branch: profile.branch.trim() } : {}),
@@ -232,11 +249,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       setUserProfile(activeProfile);
+      operation = OperationType.GET;
+      path = `admins/${user.uid}`;
       const adminSnapshot = await getDoc(doc(db, 'admins', user.uid));
       setIsAdmin(user.emailVerified && adminSnapshot.exists());
     } catch (err) {
       try {
-        handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        handleFirestoreError(err, operation, path);
       } catch (reportedError) {
         setError(reportedError instanceof Error ? reportedError.message : 'Could not save your student profile.');
         throw reportedError;
@@ -317,7 +336,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else if (err.code === 'auth/popup-closed-by-user') {
         setError('Sign-in cancelled. Please sign in with your college account.');
       } else {
-        setError(err.message || 'Failed to authenticate via Google.');
+        setError(getAuthErrorMessage(err, 'Failed to authenticate via Google.'));
       }
       return false;
     }
@@ -345,7 +364,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else if (err.code === 'auth/weak-password') {
         setError('Password should be at least 6 characters.');
       } else {
-        setError(err.message || 'Failed to create student account.');
+        setError(getAuthErrorMessage(err, 'Failed to create student account.'));
       }
       return false;
     }
@@ -376,7 +395,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
         setError('Invalid college email or password. Please check your credentials.');
       } else {
-        setError(err.message || 'Failed to sign in.');
+        setError(getAuthErrorMessage(err, 'Failed to sign in.'));
       }
       return false;
     }
@@ -389,7 +408,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(null);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not resend verification email.');
+      setError(getAuthErrorMessage(err, 'Could not resend verification email.'));
       return false;
     }
   };
@@ -403,6 +422,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setError('Your email is not verified yet. Open the message from Firebase and try again.');
         return false;
       }
+      await user.getIdToken(true);
       const validation = validateCollegeDomain(user.email);
       if (!validation.isValid) return false;
       setVerificationPending(false);
@@ -411,7 +431,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(null);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not verify your email status.');
+      setError(getAuthErrorMessage(err, 'Could not verify your email status.'));
       return false;
     }
   };
@@ -428,7 +448,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(null);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send password reset email.');
+      setError(getAuthErrorMessage(err, 'Could not send password reset email.'));
       return false;
     }
   };

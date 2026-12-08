@@ -49,40 +49,43 @@ export enum OperationType {
 
 export interface FirestoreErrorInfo {
   error: string;
+  code: string | null;
   operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
+  collection: string | null;
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const rawCode = error && typeof error === 'object' && 'code' in error
+    ? String(error.code)
+    : null;
+  const code = rawCode?.split('/').pop() || null;
+  const collection = path?.split('/')[0] || null;
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo: auth.currentUser?.providerData?.map(provider => ({
-        providerId: provider.providerId,
-        email: provider.email,
-      })) || []
-    },
+    error: code === 'permission-denied'
+      ? 'Firestore rejected the operation.'
+      : 'Firestore operation failed.',
+    code,
     operationType,
-    path
+    collection
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore Error:', errInfo);
+
+  if (code === 'permission-denied') {
+    const verificationHint = collection === 'users'
+      ? ' Confirm the institutional email is verified.'
+      : '';
+    throw new Error(
+      `Firestore denied this ${operationType} operation on ${collection || 'the requested data'}. Check that the security rules are published to the configured database.${verificationHint}`
+    );
+  }
+
+  if (code === 'unavailable') {
+    throw new Error('Firestore is unavailable. Check your connection and try again.');
+  }
+
+  throw new Error(
+    `Firestore ${operationType} failed${code ? ` (${code})` : ''}. Check your connection and database configuration.`
+  );
 }
 
 // Initial Connection Test as required by Firebase skill
