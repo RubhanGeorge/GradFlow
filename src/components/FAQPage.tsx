@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { 
   HelpCircle, 
-  Search, 
   ChevronDown, 
   ChevronUp, 
   ShieldCheck, 
@@ -31,7 +30,7 @@ const FAQ_DATA: FAQItem[] = [
   {
     id: 1,
     question: "What is GradFlow and how does it help students?",
-    answer: "GradFlow is a free, student-first placement intelligence platform designed specifically for engineering students. It provides peer-verified interview experiences, company-wise difficulty metrics, real technical questions asked, and recruitment trends shared anonymously by senior students.",
+    answer: "GradFlow is a free, student-first placement intelligence platform designed specifically for engineering students. It provides peer-verified interview experiences, company-wise difficulty metrics, real technical questions asked, and pseudonymous public reviews shared by students.",
     category: "General",
     icon: GraduationCap
   },
@@ -44,8 +43,8 @@ const FAQ_DATA: FAQItem[] = [
   },
   {
     id: 3,
-    question: "How do you ensure my feedback remains 100% anonymous?",
-    answer: "We take privacy seriously. When you submit feedback, our system only records your verified institutional domain (e.g., @cmrit.ac.in) to validate authenticity. Your name, email, student ID, IP address, and personal identifier are NEVER stored alongside the review document.",
+    question: "How is my identity protected when I submit feedback?",
+    answer: "Public review cards show your verified institutional domain, not your name, email, or student ID. The Firestore record also stores a Firebase account identifier for ownership checks; it is not displayed in the app, but trusted project administrators may be able to associate it with an account.",
     category: "Privacy",
     icon: Lock
   },
@@ -66,7 +65,7 @@ const FAQ_DATA: FAQItem[] = [
   {
     id: 6,
     question: "Can recruiters or college management track who wrote a specific interview review?",
-    answer: "No. Submissions are decoupled from user credentials in Firestore. Neither placement cells, campus recruiters, nor other students can trace feedback back to individual users.",
+    answer: "Review cards display only the verified institutional domain, not your name or email. A Firebase account identifier is retained for access control and is present in the publicly readable review record, so reviews are pseudonymous rather than fully anonymous.",
     category: "Privacy",
     icon: Lock
   },
@@ -80,7 +79,7 @@ const FAQ_DATA: FAQItem[] = [
   {
     id: 8,
     question: "How often is the Opportunity Radar updated?",
-    answer: "Our automated background cron process runs every midnight to aggregate tech internships, off-campus hiring drives, and competitive hackathons from top student portals. Each opportunity is automatically summarized using Gemini 1.5 Flash AI.",
+    answer: "Our automated background cron process runs every midnight to aggregate tech internships, off-campus hiring drives, and competitive hackathons from top student portals. Each opportunity is automatically summarized using Gemini 2.5 Flash AI.",
     category: "Radar",
     icon: Compass
   },
@@ -101,7 +100,7 @@ const FAQ_DATA: FAQItem[] = [
   {
     id: 11,
     question: "Can I edit or delete an interview review after submitting it?",
-    answer: "Because reviews are stored anonymously without binding to personal user IDs for complete privacy protection, submitted reviews cannot be directly edited by individual users. If you need a correction or redaction, contact the platform maintainers with the submission timestamp and company details.",
+    answer: "Firestore access rules allow verified students to edit or delete their own review, but the app does not currently have review-edit controls. Contact the platform maintainers if a correction or removal is needed.",
     category: "Reviews",
     icon: ShieldCheck
   },
@@ -119,7 +118,6 @@ interface FAQPageProps {
 }
 
 export const FAQPage: React.FC<FAQPageProps> = ({ onNavigate }) => {
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [openIds, setOpenIds] = useState<number[]>([1, 2, 3]); // Open the first 3 by default
   const [helpfulVotes, setHelpfulVotes] = useState<Record<number, 'yes' | 'no'>>({});
@@ -128,15 +126,9 @@ export const FAQPage: React.FC<FAQPageProps> = ({ onNavigate }) => {
 
   const filteredFaqs = useMemo(() => {
     return FAQ_DATA.filter((faq) => {
-      const matchesCategory = selectedCategory === 'All' || faq.category === selectedCategory;
-      const q = searchQuery.toLowerCase().trim();
-      const matchesSearch = !q || 
-        faq.question.toLowerCase().includes(q) || 
-        faq.answer.toLowerCase().includes(q) ||
-        `q${faq.id}`.includes(q);
-      return matchesCategory && matchesSearch;
+      return selectedCategory === 'All' || faq.category === selectedCategory;
     });
-  }, [searchQuery, selectedCategory]);
+  }, [selectedCategory]);
 
   const toggleOpen = (id: number) => {
     setOpenIds(prev => 
@@ -191,7 +183,7 @@ export const FAQPage: React.FC<FAQPageProps> = ({ onNavigate }) => {
             </div>
             <div className="p-3 sm:p-4 rounded-2xl bg-white/5 border border-white/10 text-center backdrop-blur-sm">
               <span className="block text-xl sm:text-2xl font-black text-emerald-400">Zero</span>
-              <span className="text-[11px] sm:text-xs text-slate-400 font-medium">Personal IDs Stored</span>
+              <span className="text-[11px] sm:text-xs text-slate-400 font-medium">Names/Emails Not on Cards</span>
             </div>
             <div className="p-3 sm:p-4 rounded-2xl bg-white/5 border border-white/10 text-center backdrop-blur-sm">
               <span className="block text-xl sm:text-2xl font-black text-amber-400">~2 min</span>
@@ -203,27 +195,6 @@ export const FAQPage: React.FC<FAQPageProps> = ({ onNavigate }) => {
             </div>
           </div>
 
-          {/* Search Box */}
-          <div className="mt-8 max-w-2xl mx-auto">
-            <div className="relative flex items-center">
-              <Search className="absolute left-4 w-5 h-5 text-slate-400 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search questions (e.g., anonymous, email domain, radar, free)..."
-                className="w-full pl-12 pr-4 py-3.5 sm:py-4 rounded-2xl bg-[#18181B] border border-white/15 text-white placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722] focus:border-transparent transition-all shadow-xl"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-4 text-xs font-bold text-slate-400 hover:text-white px-2 py-1 rounded bg-white/10"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-          </div>
         </div>
       </section>
 
@@ -270,12 +241,12 @@ export const FAQPage: React.FC<FAQPageProps> = ({ onNavigate }) => {
         {filteredFaqs.length === 0 ? (
           <div className="bg-white rounded-3xl p-10 text-center border border-slate-200 shadow-sm">
             <HelpCircle className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-            <h3 className="text-base font-bold text-slate-800">No matching questions found</h3>
+            <h3 className="text-base font-bold text-slate-800">No questions in this category</h3>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              We couldn't find anything matching "{searchQuery}". Try using different terms like "domains", "privacy", or "radar".
+              Select another category to browse the available questions.
             </p>
             <button
-              onClick={() => { setSearchQuery(''); setSelectedCategory('All'); }}
+              onClick={() => setSelectedCategory('All')}
               className="mt-4 px-4 py-2 rounded-xl bg-[#111111] text-white text-xs font-bold hover:bg-[#FF5722] transition-colors"
             >
               Reset Filters

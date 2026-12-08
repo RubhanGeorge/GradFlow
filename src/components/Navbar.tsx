@@ -1,3 +1,4 @@
+import React, { useState } from 'react';
 import { 
   GraduationCap, 
   Home,
@@ -8,8 +9,7 @@ import {
   ShieldCheck, 
   LogIn, 
   LogOut, 
-  User, 
-  Sparkles
+  User
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -24,7 +24,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   setActiveTab,
   openAuthModal
 }) => {
-  const { userProfile, isAuthorizedDomain, logout } = useAuth();
+  const { userProfile, logout, saveStudentProfile } = useAuth();
+  const [showProfile, setShowProfile] = useState(false);
+  const [branch, setBranch] = useState('');
+  const [year, setYear] = useState('');
+  const [usn, setUsn] = useState('');
+  const [profileStatus, setProfileStatus] = useState<string | null>(null);
+
+  const submitProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const saved = await saveStudentProfile({ branch, year, usn });
+    setProfileStatus(saved ? 'Profile saved.' : 'Profile could not be saved.');
+    if (saved) setShowProfile(false);
+  };
 
   return (
     <>
@@ -134,6 +146,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <User className="w-4 h-4 text-[#FF5722]" />
                   </div>
                   <button
+                    onClick={() => {
+                      setBranch(userProfile.branch || '');
+                      setYear(userProfile.year || '');
+                      setUsn(userProfile.usn || '');
+                      setProfileStatus(null);
+                      setShowProfile(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 text-xs font-bold min-h-[44px]"
+                    title="Edit student profile"
+                  >
+                    Profile
+                  </button>
+                  <button
                     onClick={logout}
                     className="p-2 sm:p-2.5 rounded-xl text-slate-400 hover:text-[#FF5722] hover:bg-white/10 transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
                     title="Sign Out"
@@ -221,6 +246,26 @@ export const Navbar: React.FC<NavbarProps> = ({
           <span>FAQ</span>
         </button>
       </nav>
+
+      {showProfile && userProfile && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
+          <form onSubmit={submitProfile} className="w-full max-w-md bg-white rounded-2xl p-6 space-y-4 border-2 border-black shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-black text-slate-900">Student Profile</h2>
+              <button type="button" onClick={() => setShowProfile(false)} className="text-slate-500 hover:text-black" aria-label="Close profile">Close</button>
+            </div>
+            <p className="text-xs text-slate-500">Private to your account. Email: {userProfile.email}</p>
+            <input value={branch} onChange={event => setBranch(event.target.value)} maxLength={50} placeholder="Branch" aria-label="Branch" className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900" />
+            <input value={year} onChange={event => setYear(event.target.value)} maxLength={20} placeholder="Graduation year or current year" aria-label="Graduation year" className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900" />
+            <input value={usn} onChange={event => setUsn(event.target.value)} maxLength={20} placeholder="USN" aria-label="USN" className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900" />
+            {profileStatus && <p className="text-xs text-rose-700">{profileStatus}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowProfile(false)} className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-[#FF5722] text-white text-xs font-bold">Save Profile</button>
+            </div>
+          </form>
+        </div>
+      )}
     </>
   );
 };

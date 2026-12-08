@@ -19,13 +19,15 @@ interface ScraperModalProps {
   onClose: () => void;
   onTriggerScrape: () => void;
   isScraping: boolean;
+  canTriggerScrape: boolean;
 }
 
 export const ScraperModal: React.FC<ScraperModalProps> = ({
   isOpen,
   onClose,
   onTriggerScrape,
-  isScraping
+  isScraping,
+  canTriggerScrape
 }) => {
   const [activeTab, setActiveTab] = useState<'architecture' | 'github-action' | 'standalone-script' | 'secrets'>('architecture');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -67,54 +69,22 @@ jobs:
           GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}
           FIREBASE_SERVICE_ACCOUNT_KEY: \${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY }}
           SCRAPER_API_KEY: \${{ secrets.SCRAPER_API_KEY }}
+          ADZUNA_APP_ID: \${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_API_KEY: \${{ secrets.ADZUNA_API_KEY }}
         run: npx tsx scripts/midnight-scraper.ts`;
 
-  const standaloneScriptCode = `import { GoogleGenAI } from '@google/genai';
-import admin from 'firebase-admin';
+  const standaloneScriptCode = `// scripts/midnight-scraper.ts
+import { runOpportunityScrape } from './opportunity-scraper';
 
-// Initialize Firebase Admin with Service Account Secret
-if (!admin.apps.length) {
-  const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '{}');
-  admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount)
-  });
-}
-const db = admin.firestore();
+const result = await runOpportunityScrape();
+console.log('Live source fetch and Firestore ingestion complete:', result);
 
-// Initialize Gemini 1.5 Flash SDK
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
-async function runMidnightScraper() {
-  console.log('1. Fetching raw feeds from Unstop, Devpost & Adzuna...');
-  const rawEvents = [
-    { source: 'Devpost', rawText: 'HackBangalore 2027: 36hr national hackathon with INR 2L prize pool...' },
-    { source: 'Unstop', rawText: 'TCS CodeVita Season 14 - Global coding contest for 2026/2027 graduates...' }
-  ];
-
-  for (const item of rawEvents) {
-    console.log(\`2. Calling Gemini 1.5 Flash to summarize \${item.source}...\`);
-    const prompt = \`Extract structured JSON for placement portal:
-    Raw Input: \${item.rawText}
-    Output schema: { title, provider, type, link, deadline, requiredSkills, descriptionSummary, stipendOrPrize }\`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-1.5-flash',
-      contents: prompt,
-      config: { responseMimeType: 'application/json' }
-    });
-
-    const parsed = JSON.parse(response.text || '{}');
-
-    console.log('3. Writing summarized record to Firestore opportunities collection...');
-    await db.collection('opportunities').add({
-      ...parsed,
-      createdAt: admin.firestore.FieldValue.serverTimestamp()
-    });
-  }
-  console.log('Midnight scrape finished successfully.');
-}
-
-runMidnightScraper().catch(console.error);`;
+// Firebase Admin targets:
+// ai-studio-gradflow-2c503e72-6238-4477-8b1a-74fb303db1b4
+// Sources: Devpost, Unstop, Internshala and optional Adzuna API.
+// Gemini model: gemini-2.5-flash
+// Configure GEMINI_API_KEY, FIREBASE_SERVICE_ACCOUNT_KEY,
+// SCRAPER_API_KEY, ADZUNA_APP_ID and ADZUNA_API_KEY server-side.`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
@@ -236,18 +206,18 @@ runMidnightScraper().catch(console.error);`;
               {/* Live In-App Trigger */}
               <div className="p-4 rounded-2xl bg-orange-50/80 border border-orange-200 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div>
-                  <div className="font-bold text-slate-900 text-sm">Test-Drive the Scraper in Preview Mode</div>
+                  <div className="font-bold text-slate-900 text-sm">Run an On-Demand Scrape</div>
                   <div className="text-xs text-slate-600 mt-0.5">
-                    Execute a simulated scrape cycle with Gemini AI right now without waiting for midnight.
+                    Fetch live listings from supported platforms, deduplicate them, and store valid summaries in Firestore.
                   </div>
                 </div>
-                <button
+                {canTriggerScrape ? <button
                   onClick={onTriggerScrape}
                   disabled={isScraping}
                   className="px-4 py-2.5 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white font-bold text-xs ring-4 ring-[#FF5722]/20 shadow-md shadow-[#FF5722]/30 transition-all shrink-0 disabled:opacity-50 cursor-pointer"
                 >
-                  {isScraping ? 'Summarizer Running...' : 'Run Scraper Simulation'}
-                </button>
+                  {isScraping ? 'Scraper Running...' : 'Run Live Scrape'}
+                </button> : <span className="text-xs font-semibold text-slate-600">Administrator access is required.</span>}
               </div>
             </div>
           )}
@@ -326,8 +296,16 @@ runMidnightScraper().catch(console.error);`;
 
                   <div className="p-3 flex items-start justify-between">
                     <div>
-                      <div className="font-mono font-bold text-[#FF5722] text-xs">GH_PAT</div>
-                      <div className="text-[11px] text-slate-500">GitHub Personal Access Token for scheduled repository workflows.</div>
+                      <div className="font-mono font-bold text-[#FF5722] text-xs">SCRAPER_API_KEY</div>
+                      <div className="text-[11px] text-slate-500">Optional ScraperAPI key used to fetch public source pages reliably.</div>
+                    </div>
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">Action Secret</span>
+                  </div>
+
+                  <div className="p-3 flex items-start justify-between">
+                    <div>
+                      <div className="font-mono font-bold text-[#FF5722] text-xs">ADZUNA_APP_ID / ADZUNA_API_KEY</div>
+                      <div className="text-[11px] text-slate-500">Optional Adzuna credentials for internship and entry-level job listings.</div>
                     </div>
                     <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">Action Secret</span>
                   </div>

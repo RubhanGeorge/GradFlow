@@ -602,9 +602,6 @@ function generateFeedbacksForCompany(company: string, compIndex: number): Interv
       juniorTips,
       submittedAt,
       collegeDomain,
-      userEmail: `student.${companySlug}@${collegeDomain}`,
-      submittedByUid: `bot-uid-${companySlug}-${i + 1}`,
-      authorUid: `bot-uid-${companySlug}-${i + 1}`,
       year: plan.year
     });
   });

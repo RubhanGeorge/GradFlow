@@ -407,12 +407,12 @@ export const LandingHome: React.FC<LandingHomeProps> = ({
                   Privacy-First Transparency
                 </span>
                 <h3 className="text-xl font-black text-[#09090B] font-sans mt-0.5">
-                  100% Anonymous Peer Display
+                  Pseudonymous Peer Reviews
                 </h3>
               </div>
 
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                All feedbacks are displayed completely anonymously across the portal. Students can speak openly about tricky technical curveballs, interviewer demeanor, and live problem statements without fear of repercussions.
+                Public cards show your verified college domain instead of your name or email. A Firebase account identifier is retained for review ownership and may be visible in the publicly readable Firestore record.
               </p>
 
               <div className="space-y-2 pt-2 border-t border-slate-100">

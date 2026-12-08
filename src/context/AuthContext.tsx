@@ -1,17 +1,19 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { 
   User, 
   onAuthStateChanged, 
   signInWithPopup, 
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  signOut as fbSignOut 
+  signOut as fbSignOut,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  reload
 } from 'firebase/auth';
 import { doc, setDoc, serverTimestamp, getDoc, collection, onSnapshot } from 'firebase/firestore';
-import { auth, googleProvider, db } from '../firebase/config';
+import { auth, googleProvider, db, handleFirestoreError, OperationType } from '../firebase/config';
 import { BANGALORE_COLLEGE_DOMAINS, getCollegeName } from '../data/colleges';
 import { UserProfile, WhitelistedDomain } from '../types';
-import { syncWhitelistedDomains } from '../services/adminService';
 
 interface ValidationResult {
   isValid: boolean;
@@ -25,14 +27,19 @@ interface AuthContextType {
   userProfile: UserProfile | null;
   loading: boolean;
   error: string | null;
+  isAdmin: boolean;
+  verificationPending: boolean;
   whitelistDomains: string[];
   whitelistedEntries: WhitelistedDomain[];
   isAuthorizedDomain: boolean;
   validateCollegeDomain: (email: string | null | undefined) => ValidationResult;
   loginWithGoogle: () => Promise<boolean>;
-  signupWithEmail: (email: string, pass: string, name?: string) => Promise<boolean>;
+  signupWithEmail: (email: string, pass: string, name?: string, profile?: { branch?: string; year?: string; usn?: string }) => Promise<boolean>;
   loginWithEmail: (email: string, pass: string) => Promise<boolean>;
-  loginAsDemoStudent: (collegeDomain?: string) => void;
+  resendVerificationEmail: () => Promise<boolean>;
+  confirmEmailVerified: () => Promise<boolean>;
+  resetPassword: (email: string) => Promise<boolean>;
+  saveStudentProfile: (profile: { branch: string; year: string; usn: string }) => Promise<boolean>;
   logout: () => Promise<void>;
   clearError: () => void;
   setError: (err: string | null) => void;
@@ -64,9 +71,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [verificationPending, setVerificationPending] = useState<boolean>(false);
+  const pendingSignupRef = useRef<{ name?: string; profile?: { branch?: string; year?: string; usn?: string } }>({});
 
   // Dynamic Whitelist stored in Firestore 'whitelisted_domains'
   const [dynamicWhitelist, setDynamicWhitelist] = useState<string[]>(BANGALORE_COLLEGE_DOMAINS);
+  const [hasLoadedWhitelist, setHasLoadedWhitelist] = useState(false);
   const [whitelistedEntries, setWhitelistedEntries] = useState<WhitelistedDomain[]>([]);
 
   // 1. Dynamic Firestore Listener for 'whitelisted_domains'
@@ -78,14 +89,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!isMounted) return;
 
         if (snapshot.empty) {
-          // If Firestore collection is empty, automatically seed the 50 college whitelist
-          console.log('Whitelisted domains collection is empty. Auto-seeding 50 Bangalore college domains...');
-          await syncWhitelistedDomains();
+          setHasLoadedWhitelist(true);
           return;
         }
 
         const entries: WhitelistedDomain[] = [];
-        const activeDomains: string[] = [];
+        const activeDomains = new Set<string>();
+        const disabledDomains = new Set<string>();
 
         snapshot.docs.forEach((docSnap) => {
           const data = docSnap.data();
@@ -100,27 +110,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
 
           if (status === 'active') {
-            activeDomains.push(dom);
+            activeDomains.add(dom);
+          } else {
+            disabledDomains.add(dom);
           }
         });
 
+        for (const domain of BANGALORE_COLLEGE_DOMAINS) {
+          if (!disabledDomains.has(domain)) activeDomains.add(domain);
+        }
+
         if (isMounted) {
+          setHasLoadedWhitelist(true);
           setWhitelistedEntries(entries);
-          // If we have active domains from Firestore, use them; otherwise fallback to the 50 Bangalore list
-          if (activeDomains.length > 0) {
-            setDynamicWhitelist(activeDomains);
-          }
+          setDynamicWhitelist([...activeDomains]);
         }
       }, (err) => {
-        console.warn('whitelisted_domains subscription notice, using fallback list:', err.message);
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'whitelisted_domains');
+        } catch (reportedError) {
+          setError(reportedError instanceof Error ? reportedError.message : 'Could not load approved college domains.');
+        }
       });
 
       return () => {
         isMounted = false;
         unsubscribe();
       };
-    } catch (e) {
-      console.warn('Firestore whitelisted_domains initialization notice');
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'whitelisted_domains');
+      } catch (reportedError) {
+        setError(reportedError instanceof Error ? reportedError.message : 'Could not load approved college domains.');
+      }
     }
   }, []);
 
@@ -150,7 +172,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // 2. Strict check against active Firestore whitelist (or default 50 college whitelist)
-    const activeList = dynamicWhitelist.length > 0 ? dynamicWhitelist : BANGALORE_COLLEGE_DOMAINS;
+    const activeList = hasLoadedWhitelist ? dynamicWhitelist : BANGALORE_COLLEGE_DOMAINS;
     const isApproved = activeList.includes(domain);
 
     if (!isApproved) {
@@ -166,7 +188,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Sync user profile with Firestore users collection
-  const syncUserMetadata = async (user: User, domain: string, customName?: string) => {
+  const syncUserMetadata = async (user: User, domain: string, customName?: string, profile?: { branch?: string; year?: string; usn?: string }) => {
     try {
       const userRef = doc(db, 'users', user.uid);
       const userDoc = await getDoc(userRef);
@@ -178,6 +200,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         collegeDomain: domain,
         collegeName,
         displayName: customName || user.displayName || `${collegeName} Student`,
+        role: 'student',
+        ...(profile?.branch ? { branch: profile.branch.trim() } : {}),
+        ...(profile?.year ? { year: profile.year.trim() } : {}),
+        ...(profile?.usn ? { usn: profile.usn.trim() } : {}),
         registeredAt: serverTimestamp(),
         lastLoginAt: serverTimestamp()
       };
@@ -185,63 +211,97 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!userDoc.exists()) {
         await setDoc(userRef, profileData, { merge: true });
       } else {
-        await setDoc(userRef, { lastLoginAt: serverTimestamp() }, { merge: true });
+        await setDoc(userRef, {
+          lastLoginAt: serverTimestamp(),
+          ...(profile?.branch ? { branch: profile.branch.trim() } : {}),
+          ...(profile?.year ? { year: profile.year.trim() } : {}),
+          ...(profile?.usn ? { usn: profile.usn.trim() } : {})
+        }, { merge: true });
       }
 
+      const savedProfile = userDoc.exists() ? userDoc.data() : profileData;
       const activeProfile: UserProfile = {
         uid: user.uid,
         email: user.email || '',
-        displayName: customName || user.displayName || `${collegeName} Student`,
+        displayName: customName || user.displayName || savedProfile.displayName || `${collegeName} Student`,
         collegeDomain: domain,
-        branch: 'Computer Science & Engineering',
-        year: 'Final Year (2026 Batch)',
-        role: 'student'
+        branch: savedProfile.branch,
+        year: savedProfile.year,
+        usn: savedProfile.usn,
+        role: savedProfile.role === 'admin' ? 'admin' : 'student'
       };
 
       setUserProfile(activeProfile);
+      const adminSnapshot = await getDoc(doc(db, 'admins', user.uid));
+      setIsAdmin(user.emailVerified && adminSnapshot.exists());
     } catch (err) {
-      console.warn('Firestore user metadata sync in fallback mode:', err);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+      } catch (reportedError) {
+        setError(reportedError instanceof Error ? reportedError.message : 'Could not save your student profile.');
+        throw reportedError;
+      }
     }
   };
 
   useEffect(() => {
-    // Purge any legacy demo user from localStorage
-    localStorage.removeItem('gradflow_demo_user');
-
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
         const validation = validateCollegeDomain(user.email);
         if (validation.isValid) {
           setCurrentUser(user);
-          await syncUserMetadata(user, validation.domain);
-          setError(null);
+          if (!user.emailVerified) {
+            setVerificationPending(true);
+            setIsAdmin(false);
+            setUserProfile(null);
+            setLoading(false);
+            return;
+          }
+          setVerificationPending(false);
+          try {
+            await syncUserMetadata(user, validation.domain, pendingSignupRef.current.name, pendingSignupRef.current.profile);
+            pendingSignupRef.current = {};
+            setError(null);
+          } catch {
+            // syncUserMetadata reports the Firestore failure to the UI.
+          }
         } else {
           // Immediately reject non-college domain, force sign-out, clear state
           setError(validation.message || RESTRICTED_ERROR_MESSAGE);
           await fbSignOut(auth);
           setCurrentUser(null);
           setUserProfile(null);
+          setIsAdmin(false);
         }
       } else {
         setCurrentUser(null);
         setUserProfile(null);
+        setIsAdmin(false);
+        setVerificationPending(false);
       }
       setLoading(false);
     });
 
     return () => unsubscribe();
-  }, [dynamicWhitelist]);
+  }, [dynamicWhitelist, hasLoadedWhitelist]);
 
   const loginWithGoogle = async (): Promise<boolean> => {
     setError(null);
     try {
-      localStorage.removeItem('gradflow_demo_user');
       const result = await signInWithPopup(auth, googleProvider);
       const email = result.user.email;
       const validation = validateCollegeDomain(email);
 
       if (!validation.isValid) {
         setError(validation.message || RESTRICTED_ERROR_MESSAGE);
+        await fbSignOut(auth);
+        setCurrentUser(null);
+        setUserProfile(null);
+        return false;
+      }
+
+      if (!result.user.emailVerified) {
+        setError('Verify your institutional email before signing in.');
         await fbSignOut(auth);
         setCurrentUser(null);
         setUserProfile(null);
@@ -263,7 +323,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const signupWithEmail = async (email: string, pass: string, name?: string): Promise<boolean> => {
+  const signupWithEmail = async (email: string, pass: string, name?: string, profile?: { branch?: string; year?: string; usn?: string }): Promise<boolean> => {
     setError(null);
     const validation = validateCollegeDomain(email);
     if (!validation.isValid) {
@@ -272,9 +332,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      localStorage.removeItem('gradflow_demo_user');
       const cred = await createUserWithEmailAndPassword(auth, email, pass);
-      await syncUserMetadata(cred.user, validation.domain, name);
+      await sendEmailVerification(cred.user);
+      pendingSignupRef.current = { name, profile };
+      setCurrentUser(cred.user);
+      setVerificationPending(true);
       return true;
     } catch (err: any) {
       console.error('Email Signup Error:', err);
@@ -298,8 +360,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      localStorage.removeItem('gradflow_demo_user');
       const cred = await signInWithEmailAndPassword(auth, email, pass);
+      if (!cred.user.emailVerified) {
+        setCurrentUser(cred.user);
+        setVerificationPending(true);
+        await sendEmailVerification(cred.user);
+        setError('Verify your institutional email before signing in. A verification email has been sent.');
+        return false;
+      }
+      setVerificationPending(false);
       await syncUserMetadata(cred.user, validation.domain);
       return true;
     } catch (err: any) {
@@ -313,29 +382,88 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const loginAsDemoStudent = (collegeDomain: string = 'cmrit.ac.in') => {
-    const activeList = dynamicWhitelist.length > 0 ? dynamicWhitelist : BANGALORE_COLLEGE_DOMAINS;
-    const domain = activeList.includes(collegeDomain) ? collegeDomain : 'cmrit.ac.in';
-    const collegeName = getCollegeName(domain);
-    const demoProfile: UserProfile = {
-      uid: `demo-student-${domain.replace(/[^a-z0-9]/g, '-')}`,
-      email: `student@${domain}`,
-      displayName: `${collegeName} Student`,
-      collegeDomain: domain,
-      usn: `1BL22CS${Math.floor(100 + Math.random() * 900)}`,
-      branch: 'Computer Science & Engineering',
-      year: 'Final Year (2026 Batch)',
-      role: 'student'
+  const resendVerificationEmail = async (): Promise<boolean> => {
+    if (!auth.currentUser || auth.currentUser.emailVerified) return false;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setError(null);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend verification email.');
+      return false;
+    }
+  };
+
+  const confirmEmailVerified = async (): Promise<boolean> => {
+    const user = auth.currentUser;
+    if (!user) return false;
+    try {
+      await reload(user);
+      if (!user.emailVerified) {
+        setError('Your email is not verified yet. Open the message from Firebase and try again.');
+        return false;
+      }
+      const validation = validateCollegeDomain(user.email);
+      if (!validation.isValid) return false;
+      setVerificationPending(false);
+      await syncUserMetadata(user, validation.domain, pendingSignupRef.current.name, pendingSignupRef.current.profile);
+      pendingSignupRef.current = {};
+      setError(null);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not verify your email status.');
+      return false;
+    }
+  };
+
+  const resetPassword = async (email: string): Promise<boolean> => {
+    const validation = validateCollegeDomain(email);
+    if (!validation.isValid) {
+      setError(validation.message || RESTRICTED_ERROR_MESSAGE);
+      return false;
+    }
+
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setError(null);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send password reset email.');
+      return false;
+    }
+  };
+
+  const saveStudentProfile = async (profile: { branch: string; year: string; usn: string }): Promise<boolean> => {
+    if (!currentUser?.emailVerified || !userProfile) {
+      setError('Sign in with a verified institutional email to update your profile.');
+      return false;
+    }
+    const savedFields = {
+      branch: profile.branch.trim().slice(0, 50),
+      year: profile.year.trim().slice(0, 20),
+      usn: profile.usn.trim().slice(0, 20)
     };
-    setUserProfile(demoProfile);
-    localStorage.setItem('gradflow_demo_user', JSON.stringify(demoProfile));
-    setError(null);
+    try {
+      await setDoc(doc(db, 'users', currentUser.uid), savedFields, { merge: true });
+      setUserProfile({ ...userProfile, ...savedFields });
+      setError(null);
+      return true;
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${currentUser.uid}`);
+      } catch (reportedError) {
+        setError(reportedError instanceof Error ? reportedError.message : 'Could not save your student profile.');
+      }
+      return false;
+    }
   };
 
   const logout = async () => {
-    localStorage.removeItem('gradflow_demo_user');
+    pendingSignupRef.current = {};
     setUserProfile(null);
     setCurrentUser(null);
+    setIsAdmin(false);
+    setVerificationPending(false);
     try {
       await fbSignOut(auth);
     } catch (err) {
@@ -346,8 +474,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearError = () => setError(null);
 
   const isAuthorized = Boolean(
-    (currentUser && validateCollegeDomain(currentUser.email).isValid) ||
-    (userProfile && validateCollegeDomain(userProfile.email).isValid)
+    (currentUser && currentUser.emailVerified && validateCollegeDomain(currentUser.email).isValid) ||
+    (userProfile && currentUser?.emailVerified && validateCollegeDomain(userProfile.email).isValid)
   );
 
   return (
@@ -357,6 +485,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userProfile,
         loading,
         error,
+        isAdmin,
+        verificationPending,
         whitelistDomains: dynamicWhitelist,
         whitelistedEntries,
         isAuthorizedDomain: isAuthorized,
@@ -364,7 +494,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginWithGoogle,
         signupWithEmail,
         loginWithEmail,
-        loginAsDemoStudent,
+        resendVerificationEmail,
+        confirmEmailVerified,
+        resetPassword,
+        saveStudentProfile,
         logout,
         clearError,
         setError

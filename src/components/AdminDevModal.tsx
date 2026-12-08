@@ -1,29 +1,34 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   X, 
   Trash2, 
   Database, 
   RefreshCw, 
-  Server, 
   ShieldCheck, 
   CheckCircle2, 
   AlertTriangle, 
   Plus, 
-  Check, 
   Bot,
   UserCheck,
-  Building2,
   Sparkles
 } from 'lucide-react';
 import { 
   purgeBotFeedbacks, 
   seedBotFeedbacks, 
   syncWhitelistedDomains, 
-  addCustomDomain,
-  toggleDomainStatus
+  addCustomDomain
 } from '../services/adminService';
 import { useAuth } from '../context/AuthContext';
 import { InterviewFeedback } from '../types';
+import { auth } from '../firebase/config';
+
+interface DomainRequest {
+  id: string;
+  email: string;
+  domain: string;
+  institution: string;
+  createdAt: string;
+}
 
 interface AdminDevModalProps {
   isOpen: boolean;
@@ -38,15 +43,33 @@ export const AdminDevModal: React.FC<AdminDevModalProps> = ({
   feedbacks,
   onRefreshData
 }) => {
-  const { whitelistedEntries, whitelistDomains } = useAuth();
+  const { whitelistedEntries, whitelistDomains, isAdmin } = useAuth();
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
   // New domain form
   const [newDomain, setNewDomain] = useState('');
   const [newCollegeName, setNewCollegeName] = useState('');
+  const [domainRequests, setDomainRequests] = useState<DomainRequest[]>([]);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    const user = auth.currentUser;
+    if (!isOpen || !isAdmin || !user) return;
+    let active = true;
+    user.getIdToken().then(token => fetch('/api/domain-requests', {
+      headers: { Authorization: `Bearer ${token}` }
+    })).then(async response => {
+      if (!response.ok) throw new Error('Could not load domain requests.');
+      return response.json() as Promise<DomainRequest[]>;
+    }).then(requests => {
+      if (active) setDomainRequests(requests);
+    }).catch(error => {
+      if (active) setStatusMessage({ type: 'error', text: error instanceof Error ? error.message : 'Could not load domain requests.' });
+    });
+    return () => { active = false; };
+  }, [isOpen, isAdmin]);
+
+  if (!isOpen || !isAdmin) return null;
 
   const botCount = feedbacks.filter(f => f.feedbackType === 'bot').length;
   const userCount = feedbacks.filter(f => f.feedbackType === 'user' || (!f.feedbackType && !f.id?.startsWith('bot-'))).length;
@@ -138,6 +161,28 @@ export const AdminDevModal: React.FC<AdminDevModalProps> = ({
       }
     } catch (e: any) {
       setStatusMessage({ type: 'error', text: e.message || 'Failed to add domain' });
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  const handleDomainRequest = async (requestId: string, decision: 'approve' | 'reject') => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setLoadingAction(`domain-${requestId}`);
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch(`/api/domain-requests/${requestId}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision })
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || 'Could not review domain request.');
+      setDomainRequests(requests => requests.filter(item => item.id !== requestId));
+      setStatusMessage({ type: 'success', text: decision === 'approve' ? 'Domain request approved and added to the whitelist.' : 'Domain request rejected.' });
+    } catch (error) {
+      setStatusMessage({ type: 'error', text: error instanceof Error ? error.message : 'Could not review domain request.' });
     } finally {
       setLoadingAction(null);
     }
@@ -264,6 +309,28 @@ export const AdminDevModal: React.FC<AdminDevModalProps> = ({
           {/* Action 2: Task #1 Dynamic Whitelisted Domains Store */}
           <div className="bg-[#141418] border border-[#27272A] rounded-2xl p-5 space-y-4">
             <div className="flex items-center justify-between">
+              <h3 className="font-bold text-white text-base">Pending Domain Addition Requests</h3>
+              <span className="text-xs text-slate-400">{domainRequests.length} pending</span>
+            </div>
+            {domainRequests.length === 0 ? (
+              <p className="text-xs text-slate-400">No domain requests need review.</p>
+            ) : domainRequests.map(request => (
+              <div key={request.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#1C1C22] p-3 rounded-xl border border-[#27272A]">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white">{request.institution} · @{request.domain}</p>
+                  <p className="text-[11px] text-slate-400 truncate">{request.email}</p>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button type="button" disabled={loadingAction !== null} onClick={() => handleDomainRequest(request.id, 'approve')} className="px-3 py-2 rounded-lg bg-emerald-700 text-white text-xs font-bold disabled:opacity-50">Approve</button>
+                  <button type="button" disabled={loadingAction !== null} onClick={() => handleDomainRequest(request.id, 'reject')} className="px-3 py-2 rounded-lg bg-rose-900 text-rose-100 text-xs font-bold disabled:opacity-50">Reject</button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Action 2: Task #1 Dynamic Whitelisted Domains Store */}
+          <div className="bg-[#141418] border border-[#27272A] rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <ShieldCheck className="w-5 h-5 text-emerald-400" />
                 <h3 className="font-bold text-white text-base">Dynamic Firestore Domain Store (Task #1)</h3>
@@ -333,7 +400,7 @@ export const AdminDevModal: React.FC<AdminDevModalProps> = ({
 
         {/* Footer */}
         <div className="p-4 bg-[#141418] border-t border-[#27272A] flex items-center justify-between text-xs text-slate-400">
-          <span>Database ID: <code className="font-mono text-[#FF5722]">ai-studio-ad099c6c</code></span>
+          <span>Database: <code className="font-mono text-[#FF5722]">GradFlow Firestore</code></span>
           <button
             onClick={onClose}
             className="px-4 py-2 rounded-xl bg-[#27272A] hover:bg-[#333338] text-white font-bold transition-colors cursor-pointer"

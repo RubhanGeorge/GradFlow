@@ -30,7 +30,7 @@ import { BANGALORE_COMPANIES, SUGGESTED_ROLES, PANEL_TYPES, ROUND_LABELS } from 
 import { TOPIC_CATEGORIES } from '../data/topics';
 import { Difficulty, InterviewFeedback, RoundNumber } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { db } from '../firebase/config';
+import { db, handleFirestoreError, OperationType } from '../firebase/config';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { MovingParticlesBackground } from './MovingParticlesBackground';
 
@@ -342,6 +342,13 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
 
   // Handle Direct Execution of Submission to Firestore
   const executeDirectSubmission = async () => {
+    if (!currentUser || !currentUser.emailVerified) {
+      const message = 'Email verification is required before submitting interview feedback.';
+      setFormError(message);
+      openAuthModal(message);
+      return;
+    }
+
     // Strict Validation - Every required item must be explicitly provided
     if (!companyInput.trim()) {
       setFormError('Please specify the company you interviewed with (Question 1).');
@@ -379,9 +386,13 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
     setIsSubmitting(true);
     setFormError(null);
 
-    const emailDomain = (currentUser?.email || userProfile?.email || '').split('@')[1] || userProfile?.collegeDomain || 'cmrit.ac.in';
-    const userEmail = currentUser?.email || userProfile?.email || '';
-    const submittedByUid = currentUser?.uid || userProfile?.uid || 'anonymous-student';
+    const emailDomain = currentUser.email?.trim().toLowerCase().split('@')[1];
+    if (!emailDomain) {
+      setFormError('Your verified account must have an institutional email address.');
+      setIsSubmitting(false);
+      return;
+    }
+    const authorUid = currentUser.uid;
 
     const feedbackPayload: InterviewFeedback = {
       feedbackType: 'user',
@@ -408,9 +419,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
       juniorTips: juniorTips.trim() || undefined,
       submittedAt: new Date().toISOString(),
       collegeDomain: emailDomain,
-      userEmail: userEmail,
-      submittedByUid: submittedByUid,
-      authorUid: submittedByUid,
+      authorUid,
       year: new Date().getFullYear()
     };
 
@@ -436,9 +445,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
       },
       topicsTested: selectedTopics,
       collegeDomain: emailDomain,
-      userEmail: userEmail,
-      submittedByUid: submittedByUid,
-      authorUid: submittedByUid,
+      authorUid,
       year: new Date().getFullYear(),
       submittedAt: serverTimestamp()
     };
@@ -477,15 +484,19 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
         ...feedbackPayload
       });
     } catch (err: any) {
-      console.error('Direct Firestore write error:', err);
+      try {
+        handleFirestoreError(err, OperationType.CREATE, 'interview_feedback');
+      } catch (reportedError) {
+        console.error('Direct Firestore write error:', reportedError);
+      }
       setIsSubmitting(false);
-      setFormError('Failed to record feedback to Firestore database: ' + (err.message || 'Permission denied. Please ensure you are logged in with your verified college email.'));
+      setFormError(err instanceof Error ? err.message : 'Failed to record feedback. Check your connection and try again.');
     }
   };
 
   // Auto-Submit Watcher: When user successfully logs in or signs up with college domain
   useEffect(() => {
-    if (currentUser || userProfile) {
+    if (currentUser?.emailVerified && userProfile) {
       // Clear any previous "Login Required" error message immediately
       setFormError(prev => (prev && prev.includes('Login Required') ? null : prev));
 
@@ -527,7 +538,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
 
     // Mandatory Authentication Guard (Task #2)
     // If unauthenticated, arm pending auto-submit and open AuthModal immediately
-    if (!currentUser && !userProfile) {
+    if (!currentUser || !currentUser.emailVerified || !userProfile) {
       pendingAutoSubmitRef.current = true;
       const authRequiredMessage = 'Login Required: Please sign in with your verified college email to post your interview feedback.';
       setFormError(authRequiredMessage);
@@ -548,7 +559,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
         <div className="space-y-2">
           <h2 className="text-2xl font-extrabold text-slate-900 font-sans">Interview Feedback Recorded!</h2>
           <p className="text-sm text-slate-600 max-w-md mx-auto">
-            Thank you! Your feedback for <strong className="text-[#FF5722]">{companyInput}</strong> has been stored anonymously to guide future batches.
+            Thank you! Your feedback for <strong className="text-[#FF5722]">{companyInput}</strong> is saved. Public cards show your college domain, while a Firebase account identifier is retained for ownership checks.
           </p>
         </div>
 
@@ -596,7 +607,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
             <div>
               <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-[#1F1F24] text-[#FF5722] text-xs font-bold mb-2 border border-[#333338]">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>100% Anonymous & Secure Submission</span>
+                <span>Verified & Pseudonymous Submission</span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-black tracking-tight font-sans">Interview Experience Recorder</h1>
               <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl">
@@ -624,7 +635,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
           )}
 
           {/* Pre-Submission Contributor Verification & Institutional Login Status */}
-          {!currentUser && !userProfile ? (
+          {!currentUser?.emailVerified || !userProfile ? (
             <div className="p-4 sm:p-5 rounded-2xl bg-[#09090B] text-white border-2 border-[#FF5722]/40 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start space-x-3 min-w-0">
                 <div className="p-2 rounded-xl bg-[#18181B] text-[#FF5722] border border-[#333338] shrink-0 mt-0.5">
@@ -636,7 +647,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
                     <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-[#FF5722]/20 text-[#FF7043] border border-[#FF5722]/30">Verified Suffix Required</span>
                   </h4>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    Sign in with your approved college email (e.g. <span className="text-[#FFA726] font-mono">yourname@cmrit.ac.in</span>). Your review will be published anonymously under <span className="text-white font-mono">Verified @domain</span>.
+                    Sign in with your approved college email (e.g. <span className="text-[#FFA726] font-mono">yourname@cmrit.ac.in</span>). Public cards show your <span className="text-white font-mono">Verified @domain</span>; your Firebase account identifier is retained for ownership checks.
                   </p>
                 </div>
               </div>
@@ -660,7 +671,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
                     <span className="text-slate-900 font-extrabold truncate">{currentUser?.displayName || currentUser?.email || userProfile?.email}</span>
                   </div>
                   <div className="text-[11px] text-emerald-800 truncate">
-                    Institutional Domain: <span className="font-mono font-bold">@{((currentUser?.email || userProfile?.email || '').split('@')[1] || userProfile?.collegeDomain || 'cmrit.ac.in')}</span> • Fully anonymous on public cards
+                    Institutional Domain: <span className="font-mono font-bold">@{((currentUser?.email || userProfile?.email || '').split('@')[1] || userProfile?.collegeDomain || 'cmrit.ac.in')}</span> • Name/email not shown on cards
                   </div>
                 </div>
               </div>
@@ -1271,11 +1282,11 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
                 9. Specific Coding Problems or Technical Questions
                 <span className="text-xs font-normal text-slate-400 ml-2">(Optional)</span>
               </label>
-              <span className="text-xs text-slate-400 font-mono">{technicalQuestions.length}/1000</span>
+              <span className="text-xs text-slate-400 font-mono">{technicalQuestions.length}/1500</span>
             </div>
             <textarea
               rows={3}
-              maxLength={1000}
+              maxLength={1500}
               value={technicalQuestions}
               onChange={(e) => setTechnicalQuestions(e.target.value)}
               placeholder="Share specific coding challenges, SQL queries, system design prompts, or tricky edge cases asked by the panel..."
@@ -1293,11 +1304,11 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
                 10. HR, Situational & Behavioral Questions Asked
                 <span className="text-xs font-normal text-slate-400 ml-2">(Optional)</span>
               </label>
-              <span className="text-xs text-slate-400 font-mono">{hrQuestions.length}/1000</span>
+              <span className="text-xs text-slate-400 font-mono">{hrQuestions.length}/1500</span>
             </div>
             <textarea
               rows={3}
-              maxLength={1000}
+              maxLength={1500}
               value={hrQuestions}
               onChange={(e) => setHrQuestions(e.target.value)}
               placeholder="e.g. Leadership principles, conflict resolution, why this company, willingness to relocate, project challenges..."
@@ -1315,11 +1326,11 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
                 11. Tips, Warnings & Preparation Advice for Juniors
                 <span className="text-xs font-normal text-slate-400 ml-2">(Optional)</span>
               </label>
-              <span className="text-xs text-slate-400 font-mono">{juniorTips.length}/1000</span>
+              <span className="text-xs text-slate-400 font-mono">{juniorTips.length}/1500</span>
             </div>
             <textarea
               rows={3}
-              maxLength={1000}
+              maxLength={1500}
               value={juniorTips}
               onChange={(e) => setJuniorTips(e.target.value)}
               placeholder="Key resources to prepare, mistakes to avoid, topics the panel spent maximum time grilling on..."
@@ -1331,7 +1342,7 @@ export const FeedbackForm: React.FC<FeedbackFormProps> = ({ onSuccess, openAuthM
           <div className="pt-6 border-t-2 border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="text-xs text-slate-600 flex items-center">
               <ShieldCheck className="w-4 h-4 text-emerald-600 mr-1.5 shrink-0" />
-              <span>Submitted anonymously under student account: <strong>{userProfile?.collegeDomain ? `@${userProfile.collegeDomain}` : 'Verified College Student'}</strong></span>
+              <span>Public card displays: <strong>{userProfile?.collegeDomain ? `@${userProfile.collegeDomain}` : 'Verified College Student'}</strong>. Account ID retained for ownership checks.</span>
             </div>
 
             <button

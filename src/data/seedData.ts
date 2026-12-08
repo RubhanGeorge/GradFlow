@@ -1,4 +1,4 @@
-import { InterviewFeedback } from '../types';
+import { InterviewFeedback, Opportunity } from '../types';
 
 export const INITIAL_FEEDBACK_DATA: InterviewFeedback[] = [
   {
@@ -242,53 +242,4 @@ export const INITIAL_FEEDBACK_DATA: InterviewFeedback[] = [
   }
 ];
 
-export const INITIAL_OPPORTUNITIES: any[] = [
-  {
-    id: 'opp-1',
-    title: 'Google Summer of Code (GSoC) 2027 Mentor Track',
-    provider: 'Google Open Source',
-    type: 'Internship',
-    link: 'https://summerofcode.withgoogle.com',
-    deadline: '2027-03-31',
-    location: 'Remote (Global)',
-    requiredSkills: ['Git', 'Python', 'Go', 'React', 'Open Source'],
-    descriptionSummary: 'Global online program focused on bringing new contributors into open source software development. Stipends awarded for successfully completing coding milestones.',
-    stipendOrPrize: '$3,000 Stipend'
-  },
-  {
-    id: 'opp-2',
-    title: 'Smart India Hackathon (SIH) - College Internal Round',
-    provider: 'Ministry of Education & AICTE',
-    type: 'Hackathon',
-    link: 'https://sih.gov.in',
-    deadline: '2026-12-15',
-    location: 'Bangalore / Nationwide Grand Finale',
-    requiredSkills: ['AI / ML', 'Mobile / Web Dev', 'IoT', 'System Design'],
-    descriptionSummary: 'National initiative to provide students with a platform to solve real pressing problems faced by ministries, departments, and leading industries.',
-    stipendOrPrize: 'INR 1,00,000 / Problem Statement'
-  },
-  {
-    id: 'opp-3',
-    title: 'Amazon WOW - 2027 Software Development Intern',
-    provider: 'Amazon India',
-    type: 'Internship',
-    link: 'https://amazon.jobs',
-    deadline: '2026-11-30',
-    location: 'Bangalore / Hyderabad / Chennai',
-    requiredSkills: ['Data Structures', 'Algorithms', 'Java / C++', 'OOPs'],
-    descriptionSummary: 'Dedicated diversity and talent engineering mentorship initiative with direct assessment pathways into 6-month and 2-month summer internship roles.',
-    stipendOrPrize: 'INR 1,10,000 / month'
-  },
-  {
-    id: 'opp-4',
-    title: 'Flipkart GRiD 7.0 - Robotics & AI Challenge',
-    provider: 'Flipkart & Unstop',
-    type: 'Competition',
-    link: 'https://unstop.com/competitions/flipkart-grid',
-    deadline: '2027-01-20',
-    location: 'Bangalore (Finals)',
-    requiredSkills: ['Computer Vision', 'Deep Learning', 'PyTorch', 'Automation'],
-    descriptionSummary: 'Flagship engineering campus challenge inviting top engineering colleges across India to solve high-scale e-commerce logistics and intelligence problems.',
-    stipendOrPrize: 'INR 5,00,000 Prize Pool + PPI'
-  }
-];
+export const INITIAL_OPPORTUNITIES: Opportunity[] = [];

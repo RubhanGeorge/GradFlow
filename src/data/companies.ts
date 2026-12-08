@@ -9,7 +9,7 @@ export const BANGALORE_COMPANIES: string[] = [
   "HackerRank", "HCLTech", "Hewlett Packard Enterprise (HPE)", "Honeywell", 
   "HP Inc.", "HSBC", "IBM", "InMobi", "Infosys", "Intel", "Intuit", 
   "JPMorgan Chase", "Jio", "Juniper Networks", "KPMG", "KreditBee", 
-  "LTI Mindtree", "Lenovo", "LinkedIN", "McKinsey & Company", "Meesho", 
+  "LTI Mindtree", "Lenovo", "LinkedIn", "McKinsey & Company", "Meesho",
   "Mercedes-Benz R&D India", "Meta", "Microchip Technology", "Micron Technology", 
   "Microsoft", "MongoDB", "Morgan Stanley", "Mu Sigma", "NetApp", "Nokia", 
   "Nvidia", "Oracle", "Paytm", "Palo Alto Networks", "PayPal", "PhonePe", 

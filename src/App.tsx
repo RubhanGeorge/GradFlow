@@ -9,23 +9,17 @@ import { FAQPage } from './components/FAQPage';
 import { AuthModal } from './components/AuthModal';
 import { ScraperModal } from './components/ScraperModal';
 import { AdminDevModal } from './components/AdminDevModal';
-import { INITIAL_OPPORTUNITIES } from './data/seedData';
-import { BOT_SEED_FEEDBACKS } from './data/expandedBotSeeds';
-import { seedBotFeedbacks } from './services/adminService';
 import { InterviewFeedback, Opportunity } from './types';
-import { db, testFirebaseConnection } from './firebase/config';
-import { collection, onSnapshot, query, addDoc, serverTimestamp } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType, testFirebaseConnection } from './firebase/config';
+import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
 import { 
   CheckCircle2, 
   RefreshCw,
-  School,
   GraduationCap,
-  Database,
-  ShieldCheck
 } from 'lucide-react';
 
 const MainApp: React.FC = () => {
-  const { isAuthorizedDomain } = useAuth();
+  const { currentUser, isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<'home' | 'dashboard' | 'feedback' | 'opportunities' | 'faq'>('home');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalReason, setAuthModalReason] = useState<string | undefined>(undefined);
@@ -40,129 +34,124 @@ const MainApp: React.FC = () => {
   }, [activeTab]);
 
   // Live state
-  const [feedbacks, setFeedbacks] = useState<InterviewFeedback[]>(BOT_SEED_FEEDBACKS);
-  const [opportunities, setOpportunities] = useState<Opportunity[]>(INITIAL_OPPORTUNITIES);
+  const [feedbacks, setFeedbacks] = useState<InterviewFeedback[]>([]);
+  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [isScraping, setIsScraping] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'info'; text: string } | null>(null);
+  const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null);
 
   const openAuthWithReason = useCallback((reason?: string) => {
     setAuthModalReason(reason);
     setIsAuthModalOpen(true);
   }, []);
 
-  const showToast = (text: string, type: 'success' | 'info' = 'success') => {
+  const showToast = (text: string, type: 'success' | 'info' | 'error' = 'success') => {
     setToastMessage({ text, type });
     setTimeout(() => setToastMessage(null), 4000);
   };
 
   // Connect to Firestore & listen to changes
   useEffect(() => {
-    testFirebaseConnection();
+    testFirebaseConnection().then(isConnected => {
+      if (!isConnected) showToast('Firestore is offline. Live data may be unavailable.', 'error');
+    }).catch(error => {
+      showToast(error instanceof Error ? error.message : 'Could not verify the Firestore connection.', 'error');
+    });
 
     // Listen to interview_feedback collection
     try {
       const feedbackQuery = query(collection(db, 'interview_feedback'));
-      let hasCheckedInitial = false;
       const unsubscribe = onSnapshot(
         feedbackQuery,
         (snapshot) => {
-          if (!snapshot.empty) {
-            const liveList: InterviewFeedback[] = snapshot.docs.map(doc => ({
-              id: doc.id,
-              ...doc.data()
-            } as InterviewFeedback));
-            setFeedbacks(liveList);
-          } else {
-            if (!hasCheckedInitial) {
-              hasCheckedInitial = true;
-              // Seed once into Firestore if completely empty
-              seedBotFeedbacks().then(res => {
-                if (!res.success) {
-                  setFeedbacks(BOT_SEED_FEEDBACKS);
-                }
-              });
-            } else {
-              setFeedbacks([]);
-            }
-          }
+          const liveList: InterviewFeedback[] = snapshot.docs.map(doc => ({
+            id: doc.id,
+            ...doc.data()
+          } as InterviewFeedback));
+          setFeedbacks(liveList);
         },
         (err) => {
-          console.warn('Live feedback subscription notice:', err.message);
-          setFeedbacks(BOT_SEED_FEEDBACKS);
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'interview_feedback');
+          } catch (reportedError) {
+            showToast(reportedError instanceof Error ? reportedError.message : 'Could not load interview feedback.', 'error');
+          }
         }
       );
       return () => unsubscribe();
-    } catch (e) {
-      console.warn('Firestore subscription initialized in fallback mode');
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'interview_feedback');
+      } catch (reportedError) {
+        showToast(reportedError instanceof Error ? reportedError.message : 'Could not connect to interview feedback.', 'error');
+      }
     }
   }, []);
 
   // Listen to opportunities collection
   useEffect(() => {
     try {
-      const oppQuery = query(collection(db, 'opportunities'));
+      const oppQuery = query(collection(db, 'opportunities'), orderBy('createdAt', 'desc'));
       const unsubscribeOpp = onSnapshot(
         oppQuery,
         (snapshot) => {
-          if (!snapshot.empty) {
-            const liveOpps: Opportunity[] = snapshot.docs.map(doc => ({
-              id: doc.id,
-              ...doc.data()
-            } as Opportunity));
-            setOpportunities([...liveOpps, ...INITIAL_OPPORTUNITIES.filter(s => !liveOpps.some(l => l.title === s.title))]);
-          }
+          const liveOpps: Opportunity[] = snapshot.docs.map(document => ({
+            id: document.id,
+            ...document.data()
+          } as Opportunity));
+          setOpportunities(liveOpps.filter(opportunity => {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(opportunity.deadline)) {
+              return opportunity.deadline >= new Date().toISOString().slice(0, 10);
+            }
+            const deadline = Date.parse(opportunity.deadline);
+            return !Number.isFinite(deadline) || deadline >= Date.now();
+          }));
         },
         (err) => {
-          console.warn('Opportunities listener notice:', err.message);
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'opportunities');
+          } catch (reportedError) {
+            showToast(reportedError instanceof Error ? reportedError.message : 'Could not load opportunities.', 'error');
+          }
         }
       );
       return () => unsubscribeOpp();
-    } catch (e) {
-      console.warn('Opportunities initialized in fallback mode');
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'opportunities');
+      } catch (reportedError) {
+        showToast(reportedError instanceof Error ? reportedError.message : 'Could not connect to opportunities.', 'error');
+      }
     }
   }, []);
 
-  // Trigger manual simulation of Midnight Scraper
-  const handleTriggerScrape = () => {
+  const handleTriggerScrape = async () => {
+    if (!isAdmin || !currentUser) {
+      showToast('Administrator access is required to run a scrape.', 'error');
+      return;
+    }
     setIsScraping(true);
-    showToast('Midnight Scraper initiated: Querying Unstop & Devpost endpoints...', 'info');
-
-    setTimeout(() => {
-      const newScrapedOpportunity: Opportunity = {
-        id: `scraped-${Date.now()}`,
-        title: 'Cred - Summer 2027 Backend Product Engineering Intern',
-        provider: 'Cred Careers Portal (Bangalore)',
-        type: 'Internship',
-        link: 'https://careers.cred.club',
-        deadline: '2026-12-31',
-        location: 'Indiranagar, Bangalore (Onsite)',
-        requiredSkills: ['Go / Java', 'Redis', 'High Concurrency', 'Distributed Systems'],
-        descriptionSummary: 'High-density backend engineering opportunity working on high throughput ledger settlement microservices with sub-5ms SLAs.',
-        stipendOrPrize: 'INR 1,25,000 / month',
-        createdAt: new Date().toISOString()
-      };
-
-      setOpportunities(prev => [newScrapedOpportunity, ...prev]);
+    showToast('Fetching current listings and summarizing them with Gemini...', 'info');
+    try {
+      const token = await currentUser.getIdToken();
+      const response = await fetch('/api/scrape-opportunities', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json() as { added?: number; fetched?: number; skipped?: number; error?: string };
+      if (!response.ok) throw new Error(result.error || 'Scraper request failed.');
+      showToast(`Scrape complete: ${result.added || 0} new listings saved; ${result.skipped || 0} duplicates skipped.`, 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not run the opportunity scraper.', 'error');
+    } finally {
       setIsScraping(false);
-      showToast('Midnight Scraper completed! Gemini AI summarized 1 new listing from Bangalore tech radar.', 'success');
-
-      // Attempt Firestore write
-      try {
-        addDoc(collection(db, 'opportunities'), {
-          ...newScrapedOpportunity,
-          createdAt: serverTimestamp()
-        });
-      } catch (e) {
-        // Safe fallback
-      }
-    }, 2000);
+    }
   };
 
   const handleFeedbackSuccess = (newFeedback?: InterviewFeedback) => {
     if (newFeedback) {
       setFeedbacks(prev => [newFeedback, ...prev]);
     }
-    showToast('Your interview experience has been submitted anonymously! Updating live dashboard charts...', 'success');
+    showToast('Your interview experience was submitted. Public cards show your verified college domain.', 'success');
   };
 
   return (
@@ -173,10 +162,14 @@ const MainApp: React.FC = () => {
           <div className={`px-4 py-3 rounded-2xl shadow-2xl flex items-center space-x-2.5 text-xs font-semibold ${
             toastMessage.type === 'success' 
               ? 'bg-[#111111] text-white border-2 border-[#FF5722]' 
-              : 'bg-[#1A1A1E] text-orange-200 border border-orange-500'
+              : toastMessage.type === 'error'
+                ? 'bg-rose-950 text-rose-100 border border-rose-500'
+                : 'bg-[#1A1A1E] text-orange-200 border border-orange-500'
           }`}>
             {toastMessage.type === 'success' ? (
               <CheckCircle2 className="w-4 h-4 text-[#FF5722] shrink-0" />
+            ) : toastMessage.type === 'error' ? (
+              <span className="text-rose-300 font-black">!</span>
             ) : (
               <RefreshCw className="w-4 h-4 text-[#FFA726] animate-spin shrink-0" />
             )}
@@ -198,7 +191,7 @@ const MainApp: React.FC = () => {
           <LandingHome
             onNavigate={(tab) => setActiveTab(tab)}
             openAuthModal={() => openAuthWithReason()}
-            totalFeedbacksCount={feedbacks.length}
+            totalFeedbacksCount={feedbacks.filter(feedback => feedback.feedbackType !== 'bot').length}
           />
         )}
 
@@ -222,6 +215,7 @@ const MainApp: React.FC = () => {
             onTriggerScrape={handleTriggerScrape}
             isScraping={isScraping}
             openScraperModal={() => setIsScraperModalOpen(true)}
+            canTriggerScrape={isAdmin}
           />
         )}
 
@@ -247,6 +241,7 @@ const MainApp: React.FC = () => {
         onClose={() => setIsScraperModalOpen(false)}
         onTriggerScrape={handleTriggerScrape}
         isScraping={isScraping}
+        canTriggerScrape={isAdmin}
       />
 
       <AdminDevModal
@@ -275,6 +270,14 @@ const MainApp: React.FC = () => {
               100% Student-Powered Placement Intelligence across 50 authorized Bangalore institutions.
             </div>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+              {isAdmin && (
+                <button
+                  onClick={() => setIsAdminModalOpen(true)}
+                  className="text-slate-300 hover:text-[#FF5722] font-semibold transition-colors duration-200 cursor-pointer min-h-[36px] flex items-center"
+                >
+                  Admin Controls
+                </button>
+              )}
               <button 
                 onClick={() => setActiveTab('dashboard')}
                 className="text-slate-300 hover:text-[#FF5722] font-semibold transition-colors duration-200 cursor-pointer min-h-[36px] flex items-center"

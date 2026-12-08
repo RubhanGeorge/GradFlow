@@ -16,15 +16,36 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isActiveCollegeDomain(domain) {
+      let domainPath = /databases/$(database)/documents/whitelisted_domains/$(domain);
+      return isValidId(domain) && (
+        exists(domainPath)
+          ? get(domainPath).data.domain == domain && get(domainPath).data.status == 'active'
+          : domain.matches('^(cmrit\\.ac\\.in|rvce\\.edu\\.in|bmsce\\.ac\\.in|msrit\\.edu|pes\\.edu|dsce\\.edu\\.in|bit-bangalore\\.edu\\.in|nmit\\.ac\\.in|rnsit\\.ac\\.in|newhorizonindia\\.edu|bmsit\\.in|iiitb\\.ac\\.in|iisc\\.ac\\.in|mvjce\\.edu\\.in|sir-mvit\\.edu|jssateb\\.ac\\.in|sjbit\\.edu\\.in|ksit\\.ac\\.in|acharyainstitutes\\.in|hkbk\\.edu\\.in|christuniversity\\.in|jainuniversity\\.ac\\.in|reva\\.edu\\.in|presidencyuniversity\\.in|alliance\\.edu\\.in|gat\\.ac\\.in|amcgroup\\.edu\\.in|atria\\.edu|cambridge\\.edu\\.in|donboscobangalore\\.edu\\.in|eastwestedu\\.in|gitam\\.edu|gojanedu\\.in|jyothyit\\.ac\\.in|kleit\\.ac\\.in|nagarjunaeducation\\.com|oxfordengg\\.edu|rajarajeswariengg\\.edu\\.in|rajivgandhiit\\.edu\\.in|rljit\\.in|sai-vidya\\.edu\\.in|sambhram\\.org|secab\\.org|siddaganga\\.ac\\.in|sjim\\.edu\\.in|smvitm\\.ac\\.in|tjohncollege\\.com|uvce\\.ac\\.in|vtu\\.ac\\.in|yellamma\\.edu\\.in)$')
+      );
+    }
+
     function isCollegeAuthorized() {
       return isSignedIn() &&
-        request.auth.token.email != null &&
-        request.auth.token.email.matches('.*@(cmrit\\.ac\\.in|rvce\\.edu\\.in|bmsce\\.ac\\.in|msrit\\.edu|pes\\.edu|dsce\\.edu\\.in|bit-bangalore\\.edu\\.in|nmit\\.ac\\.in|rnsit\\.ac\\.in|newhorizonindia\\.edu|bmsit\\.in|iiitb\\.ac\\.in|iisc\\.ac\\.in|mvjce\\.edu\\.in|sir-mvit\\.edu|jssateb\\.ac\\.in|sjbit\\.edu\\.in|ksit\\.ac\\.in|acharyainstitutes\\.in|hkbk\\.edu\\.in|christuniversity\\.in|jainuniversity\\.ac\\.in|reva\\.edu\\.in|presidencyuniversity\\.in|alliance\\.edu\\.in|gat\\.ac\\.in|amcgroup\\.edu\\.in|atria\\.edu|cambridge\\.edu\\.in|donboscobangalore\\.edu\\.in|eastwestedu\\.in|gitam\\.edu|gojanedu\\.in|jyothyit\\.ac\\.in|kleit\\.ac\\.in|nagarjunaeducation\\.com|oxfordengg\\.edu|rajarajeswariengg\\.edu\\.in|rajivgandhiit\\.edu\\.in|rljit\\.in|sai-vidya\\.edu\\.in|sambhram\\.org|secab\\.org|siddaganga\\.ac\\.in|sjim\\.edu\\.in|smvitm\\.ac\\.in|tjohncollege\\.com|uvce\\.ac\\.in|vtu\\.ac\\.in|yellamma\\.edu\\.in)$');
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower().matches('^[^@]+@[^@]+$') &&
+        isActiveCollegeDomain(request.auth.token.email.lower().split('@')[1]);
     }
 
     function isAdmin() {
       return isSignedIn() &&
+        request.auth.token.email_verified == true &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidQuestionStyles(styles) {
+      return styles is map &&
+        styles.keys().hasAll(['techPercent', 'aiPercent', 'aptitudePercent']) &&
+        styles.techPercent is number && styles.techPercent >= 0 && styles.techPercent <= 100 &&
+        styles.aiPercent is number && styles.aiPercent >= 0 && styles.aiPercent <= 100 &&
+        styles.aptitudePercent is number && styles.aptitudePercent >= 0 && styles.aptitudePercent <= 100 &&
+        styles.techPercent + styles.aiPercent + styles.aptitudePercent == 100;
     }
 
     function incoming() {
@@ -44,10 +65,11 @@ service cloud.firestore {
              data.overallDifficulty in ['Easy', 'Medium', 'Hard'] &&
              data.panelTypes is list && data.panelTypes.size() <= 10 &&
              data.topicsTested is list && data.topicsTested.size() <= 50 &&
+             isValidQuestionStyles(data.questionStyles) &&
              data.collegeDomain is string && data.collegeDomain.size() <= 80 &&
              (!('feedbackType' in data) || data.feedbackType in ['user', 'bot']) &&
-             (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 100)) &&
-             (!('submittedByUid' in data) || (data.submittedByUid is string && data.submittedByUid.size() <= 128)) &&
+             !('userEmail' in data) &&
+             !('submittedByUid' in data) &&
              (!('authorUid' in data) || (data.authorUid is string && data.authorUid.size() <= 128)) &&
              (!('technicalQuestions' in data) || (data.technicalQuestions is string && data.technicalQuestions.size() <= 1500)) &&
              (!('hrQuestions' in data) || (data.hrQuestions is string && data.hrQuestions.size() <= 1500)) &&
@@ -74,29 +96,50 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       return data.uid == request.auth.uid &&
              data.email is string && data.email.size() <= 100 &&
+             data.email.lower() == request.auth.token.email.lower() &&
              data.collegeDomain is string && data.collegeDomain.size() <= 60 &&
+             data.email.lower().matches('.*@' + data.collegeDomain.lower() + '$') &&
              (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
              (!('usn' in data) || (data.usn is string && data.usn.size() <= 20)) &&
              (!('branch' in data) || (data.branch is string && data.branch.size() <= 50)) &&
-             (!('role' in data) || data.role in ['student', 'admin']);
+             (!('year' in data) || (data.year is string && data.year.size() <= 20)) &&
+             (!('role' in data) || data.role == 'student' || (data.role == 'admin' && isAdmin()));
     }
 
     // 1. Interview Feedback Collection
     // Read: Open to all users to power live recruiter analytics & dashboard
-    // Create & Update: Domain-verified student, authorized admin, or system bot seeding
-    // Delete: Allowed for admin, verified college student, or bot records
+    // Create & Update: Verified college students and admins; admins may seed bot records.
+    // Delete: Document owner or verified admin only.
     match /interview_feedback/{feedbackId} {
       allow list: if true;
       allow get: if isValidId(feedbackId);
-      allow create, update: if (isSignedIn() || incoming().feedbackType == 'bot') && isValidId(feedbackId) && isValidFeedback(incoming());
-      allow delete: if (isSignedIn() || resource.data.feedbackType == 'bot') && isValidId(feedbackId);
+      allow create: if isValidId(feedbackId) && isValidFeedback(incoming()) && (
+        (isCollegeAuthorized() &&
+          incoming().feedbackType == 'user' &&
+          incoming().authorUid == request.auth.uid &&
+          incoming().collegeDomain == request.auth.token.email.lower().split('@')[1]) ||
+        (isAdmin() && incoming().feedbackType == 'bot')
+      );
+      allow update: if isValidId(feedbackId) && isValidFeedback(incoming()) && (
+        isAdmin() ||
+        (isCollegeAuthorized() &&
+          existing().authorUid == request.auth.uid &&
+          incoming().authorUid == request.auth.uid &&
+          incoming().collegeDomain == request.auth.token.email.lower().split('@')[1] &&
+          incoming().feedbackType == existing().feedbackType)
+      );
+      allow delete: if isValidId(feedbackId) && (
+        isAdmin() || (isCollegeAuthorized() && existing().authorUid == request.auth.uid)
+      );
     }
 
     // 2. Whitelisted College Domains Collection
     // Read: Public read to allow live domain verification during sign in/up
-    // Write: Initial seeding or admins
+    // Write: Verified admins only; trusted Admin SDK jobs bypass client rules.
     match /whitelisted_domains/{domainId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidId(domainId) && isValidWhitelistedDomain(incoming());
+      allow delete: if isAdmin() && isValidId(domainId);
     }
 
     // 3. Opportunities Collection (Internships & Hackathons)
@@ -105,7 +148,7 @@ service cloud.firestore {
     match /opportunities/{opportunityId} {
       allow list: if true;
       allow get: if isValidId(opportunityId);
-      allow create, update: if isValidId(opportunityId) && isValidOpportunity(incoming());
+      allow create, update: if isAdmin() && isValidId(opportunityId) && isValidOpportunity(incoming());
       allow delete: if isAdmin() && isValidId(opportunityId);
     }
 
@@ -113,7 +156,8 @@ service cloud.firestore {
     // Read & Write: Strictly isolated to the user themselves
     match /users/{userId} {
       allow get: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
-      allow create: if isCollegeAuthorized() && request.auth.uid == userId && isValidId(userId) && isValidUserProfile(incoming());
+      allow create: if isCollegeAuthorized() && request.auth.uid == userId && isValidId(userId) && isValidUserProfile(incoming()) &&
+        (!('role' in incoming()) || incoming().role == 'student');
       allow update: if isCollegeAuthorized() && request.auth.uid == userId && isValidId(userId) && isValidUserProfile(incoming()) && (
         // Protect role modification
         (!('role' in incoming()) || incoming().role == existing().role || isAdmin())
@@ -123,8 +167,14 @@ service cloud.firestore {
 
     // 5. Admin Registry (System verification)
     match /admins/{adminId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn() && request.auth.uid == adminId;
+      allow list: if isAdmin();
       allow write: if isAdmin();
+    }
+
+    match /domain_requests/{requestId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
   }
 }

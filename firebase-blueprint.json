@@ -2,7 +2,7 @@
   "entities": {
     "InterviewFeedback": {
       "title": "InterviewFeedback",
-      "description": "Anonymous interview feedback submitted by verified college students.",
+      "description": "Pseudonymous interview feedback submitted by verified college students.",
       "type": "object",
       "properties": {
         "company": {
@@ -36,7 +36,13 @@
         },
         "questionStyles": {
           "type": "object",
-          "description": "Question style percentage breakdown and individual difficulty levels"
+          "description": "Required question style percentage breakdown and individual difficulty levels",
+          "properties": {
+            "techPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+            "aiPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+            "aptitudePercent": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["techPercent", "aiPercent", "aptitudePercent"]
         },
         "topicsTested": {
           "type": "array",
@@ -45,17 +51,17 @@
         "technicalQuestions": {
           "type": "string",
           "description": "Optional specific technical and coding questions asked",
-          "maxLength": 1000
+          "maxLength": 1500
         },
         "hrQuestions": {
           "type": "string",
           "description": "Optional HR and behavioral questions asked",
-          "maxLength": 1000
+          "maxLength": 1500
         },
         "juniorTips": {
           "type": "string",
           "description": "Optional preparation tips and warnings for juniors",
-          "maxLength": 1000
+          "maxLength": 1500
         },
         "feedbackType": {
           "type": "string",
@@ -73,18 +79,8 @@
         },
         "authorUid": {
           "type": "string",
-          "description": "Firebase Auth UID of student submitter",
+          "description": "Firebase Auth UID used to enforce review ownership",
           "maxLength": 128
-        },
-        "submittedByUid": {
-          "type": "string",
-          "description": "Firebase Auth UID of submitter",
-          "maxLength": 128
-        },
-        "userEmail": {
-          "type": "string",
-          "description": "Email address of the submitter",
-          "maxLength": 100
         }
       },
       "required": [
@@ -240,7 +236,7 @@
       "schema": {
         "$ref": "InterviewFeedback"
       },
-      "description": "Anonymous interview submissions"
+      "description": "Pseudonymous interview submissions"
     },
     "/opportunities/{opportunityId}": {
       "schema": {

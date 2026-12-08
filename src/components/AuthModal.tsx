@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   CheckCircle2
 } from 'lucide-react';
-import { useAuth, RESTRICTED_ERROR_MESSAGE, PERSONAL_EMAIL_PROVIDERS } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 import { getCollegeName } from '../data/colleges';
 
 interface AuthModalProps {
@@ -24,8 +24,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
     loginWithGoogle, 
     signupWithEmail, 
     loginWithEmail, 
-    whitelistDomains,
-    whitelistedEntries,
+    resendVerificationEmail,
+    confirmEmailVerified,
+    resetPassword,
+    logout,
+    verificationPending,
     error, 
     clearError,
     validateCollegeDomain
@@ -35,7 +38,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
   const [emailInput, setEmailInput] = useState<string>('');
   const [passwordInput, setPasswordInput] = useState<string>('');
   const [nameInput, setNameInput] = useState<string>('');
+  const [branchInput, setBranchInput] = useState<string>('');
+  const [yearInput, setYearInput] = useState<string>('');
+  const [usnInput, setUsnInput] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [showDomainRequest, setShowDomainRequest] = useState(false);
+  const [institutionInput, setInstitutionInput] = useState('');
+  const [requestMessage, setRequestMessage] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -43,7 +52,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
   const trimmedEmail = emailInput.trim().toLowerCase();
   const enteredDomain = trimmedEmail.includes('@') ? trimmedEmail.split('@')[1]?.trim() : '';
   const validation = enteredDomain ? validateCollegeDomain(trimmedEmail) : null;
-  const isPersonalProvider = enteredDomain ? PERSONAL_EMAIL_PROVIDERS.includes(enteredDomain) : false;
   const detectedCollegeName = enteredDomain ? getCollegeName(enteredDomain) : '';
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -51,12 +59,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
     setIsSubmitting(true);
     let success = false;
     if (authMode === 'signup') {
-      success = await signupWithEmail(emailInput, passwordInput, nameInput);
+      success = await signupWithEmail(emailInput, passwordInput, nameInput, {
+        branch: branchInput,
+        year: yearInput,
+        usn: usnInput
+      });
     } else {
       success = await loginWithEmail(emailInput, passwordInput);
     }
     setIsSubmitting(false);
-    if (success) {
+    if (success && authMode !== 'signup') {
       onClose();
     }
   };
@@ -67,6 +79,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
     setIsSubmitting(false);
     if (success) {
       onClose();
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    if (!emailInput.trim()) {
+      setRequestMessage('Enter your institutional email address first.');
+      return;
+    }
+    setIsSubmitting(true);
+    const success = await resetPassword(emailInput);
+    setIsSubmitting(false);
+    setRequestMessage(success ? 'Password reset link sent. Check your inbox.' : null);
+  };
+
+  const handleDomainRequest = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setRequestMessage(null);
+    try {
+      const response = await fetch('/api/domain-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: emailInput.trim(),
+          domain: emailInput.trim().toLowerCase().split('@')[1] || '',
+          institution: institutionInput.trim()
+        })
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || 'Could not submit the domain request.');
+      setRequestMessage('Domain request submitted. The GradFlow team will review it.');
+      setShowDomainRequest(false);
+    } catch (requestError) {
+      setRequestMessage(requestError instanceof Error ? requestError.message : 'Could not submit the domain request.');
     }
   };
 
@@ -99,7 +144,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
           </div>
 
           {/* Mode Switcher Tabs */}
-          <div className="flex space-x-2 mt-4 pt-2 border-t border-white/10 text-xs relative z-10">
+          {!verificationPending && <div className="flex space-x-2 mt-4 pt-2 border-t border-white/10 text-xs relative z-10">
             <button
               type="button"
               onClick={() => {
@@ -128,7 +173,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
             >
               Register Account
             </button>
-          </div>
+          </div>}
         </div>
 
         {/* Modal Scrollable Body */}
@@ -156,11 +201,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
             </div>
           )}
 
+          {verificationPending && (
+            <div className="rounded-2xl bg-amber-50 border-2 border-amber-300 p-4 space-y-3">
+              <h4 className="font-black text-amber-950">Verify your institutional email</h4>
+              <p className="text-xs text-amber-900">
+                Open the verification link sent to {emailInput || 'your email address'}, then confirm here before continuing.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button type="button" disabled={isSubmitting} onClick={async () => {
+                  setIsSubmitting(true);
+                  const sent = await resendVerificationEmail();
+                  setIsSubmitting(false);
+                  setRequestMessage(sent ? 'Verification email sent again.' : 'Could not resend the verification email.');
+                }} className="flex-1 rounded-xl bg-[#FF5722] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+                  Resend Verification Email
+                </button>
+                <button type="button" disabled={isSubmitting} onClick={async () => {
+                  setIsSubmitting(true);
+                  const verified = await confirmEmailVerified();
+                  setIsSubmitting(false);
+                  if (verified) onClose();
+                }} className="flex-1 rounded-xl border-2 border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-800 disabled:opacity-50">
+                  I&apos;ve Verified
+                </button>
+              </div>
+              <button type="button" onClick={logout} className="text-xs font-bold text-slate-700 hover:underline">
+                Use a different account
+              </button>
+              {requestMessage && <p className="text-xs font-semibold text-emerald-800">{requestMessage}</p>}
+            </div>
+          )}
+
 
 
           {/* Email / Password Form */}
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+          {!verificationPending && <form onSubmit={handleSubmit} className="space-y-3.5">
             {authMode === 'signup' && (
+              <>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Full Student Name</label>
                 <div className="relative">
@@ -175,6 +252,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input value={branchInput} onChange={event => setBranchInput(event.target.value)} maxLength={50} placeholder="Branch (optional)" aria-label="Branch (optional)" className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 bg-slate-50/50 min-h-[44px]" />
+                <input value={yearInput} onChange={event => setYearInput(event.target.value)} maxLength={20} placeholder="Graduation year" aria-label="Graduation year (optional)" className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 bg-slate-50/50 min-h-[44px]" />
+                <input value={usnInput} onChange={event => setUsnInput(event.target.value)} maxLength={20} placeholder="USN (optional)" aria-label="USN (optional)" className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 bg-slate-50/50 min-h-[44px]" />
+              </div>
+              </>
             )}
 
             <div>
@@ -224,10 +307,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
             >
               {isSubmitting ? 'Verifying Institutional Domain...' : (authMode === 'signup' ? 'Create Verified College Account' : 'Sign In with College Email')}
             </button>
-          </form>
+            {authMode === 'signin' && <button type="button" onClick={handlePasswordReset} disabled={isSubmitting} className="w-full text-right text-xs font-bold text-[#E64A19] hover:underline disabled:opacity-50">Forgot Password?</button>}
+          </form>}
 
           {/* Google Sign-In Divider */}
-          <div className="relative flex items-center justify-center my-4">
+          {!verificationPending && <div className="relative flex items-center justify-center my-4">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-slate-200" />
             </div>
@@ -236,10 +320,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
                 Or Continue With Google
               </span>
             </div>
-          </div>
+          </div>}
 
           {/* Google Sign-In Button */}
-          <button
+          {!verificationPending && <button
             type="button"
             onClick={handleGoogleLogin}
             disabled={isSubmitting}
@@ -252,7 +336,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reasonMes
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
             </svg>
             <span className="truncate">Sign In via Google</span>
-          </button>
+          </button>}
+
+          {!verificationPending && (
+            <div className="pt-3 border-t border-slate-100">
+              <button type="button" onClick={() => {
+                setShowDomainRequest(value => !value);
+                setRequestMessage(null);
+              }} className="text-xs font-bold text-[#E64A19] hover:underline">
+                {showDomainRequest ? 'Hide domain request' : 'College domain not listed? Request an addition'}
+              </button>
+              {showDomainRequest && (
+                <form onSubmit={handleDomainRequest} className="mt-3 space-y-2">
+                  <input value={institutionInput} onChange={event => setInstitutionInput(event.target.value)} required minLength={2} maxLength={150} placeholder="Institution name" className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 min-h-[44px]" />
+                  <p className="text-[11px] text-slate-500">Enter your official institutional email above. Its domain will be included in the request.</p>
+                  <button type="submit" className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold">Submit Domain Request</button>
+                </form>
+              )}
+              {requestMessage && !verificationPending && <p className="mt-2 text-xs font-semibold text-emerald-800">{requestMessage}</p>}
+            </div>
+          )}
 
           {/* Privacy Note */}
           <div className="text-center text-[11px] text-slate-400 flex items-center justify-center space-x-1 pt-3 border-t border-slate-100">

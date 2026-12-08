@@ -7,13 +7,21 @@ import {
   doc, 
   setDoc, 
   serverTimestamp, 
-  deleteDoc,
   updateDoc
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase/config';
-import { BANGALORE_COLLEGES_METADATA, BANGALORE_COLLEGE_DOMAINS, getCollegeName } from '../data/colleges';
+import { BANGALORE_COLLEGE_DOMAINS, getCollegeName } from '../data/colleges';
 import { BOT_SEED_FEEDBACKS } from '../data/expandedBotSeeds';
-import { InterviewFeedback, WhitelistedDomain } from '../types';
+import { WhitelistedDomain } from '../types';
+
+function firestoreErrorMessage(error: unknown, operation: OperationType, path: string): string {
+  try {
+    handleFirestoreError(error, operation, path);
+  } catch (reportedError) {
+    return reportedError instanceof Error ? reportedError.message : 'Firestore operation failed.';
+  }
+  return 'Firestore operation failed.';
+}
 
 /**
  * Task #1: Sync / Seed the 50 Bangalore College Domains into Firestore 'whitelisted_domains' collection
@@ -40,9 +48,8 @@ export async function syncWhitelistedDomains(): Promise<{ count: number; error?:
     await batch.commit();
     console.log(`Successfully synced ${count} whitelisted college domains to Firestore.`);
     return { count };
-  } catch (error: any) {
-    console.warn('syncWhitelistedDomains warning:', error);
-    return { count: 0, error: error.message || 'Failed to sync whitelisted domains' };
+  } catch (error) {
+    return { count: 0, error: firestoreErrorMessage(error, OperationType.WRITE, 'whitelisted_domains') };
   }
 }
 
@@ -66,8 +73,7 @@ export async function fetchWhitelistedDomains(): Promise<WhitelistedDomain[]> {
       };
     });
   } catch (error) {
-    console.warn('fetchWhitelistedDomains using hardcoded fallback:', error);
-    return [];
+    throw new Error(firestoreErrorMessage(error, OperationType.LIST, 'whitelisted_domains'));
   }
 }
 
@@ -83,7 +89,7 @@ export async function toggleDomainStatus(domain: string, newStatus: 'active' | '
     });
     return true;
   } catch (error) {
-    console.warn('toggleDomainStatus notice:', error);
+    firestoreErrorMessage(error, OperationType.UPDATE, `whitelisted_domains/${domain}`);
     return false;
   }
 }
@@ -106,7 +112,7 @@ export async function addCustomDomain(domain: string, collegeName: string): Prom
 
     return true;
   } catch (error) {
-    console.warn('addCustomDomain notice:', error);
+    firestoreErrorMessage(error, OperationType.CREATE, `whitelisted_domains/${domain}`);
     return false;
   }
 }
@@ -145,9 +151,8 @@ export async function seedBotFeedbacks(): Promise<{ success: boolean; count: num
 
     console.log(`Successfully seeded ${count} bot feedback entries into Firestore across all companies.`);
     return { success: true, count };
-  } catch (error: any) {
-    console.warn('seedBotFeedbacks warning:', error);
-    return { success: false, count: 0, error: error.message || 'Failed to seed bot feedbacks' };
+  } catch (error) {
+    return { success: false, count: 0, error: firestoreErrorMessage(error, OperationType.WRITE, 'interview_feedback') };
   }
 }
 
@@ -193,8 +198,7 @@ export async function purgeBotFeedbacks(): Promise<{ deletedCount: number; error
     await Promise.all(batches);
     console.log(`Successfully purged ${totalDeleted} bot feedback records.`);
     return { deletedCount: totalDeleted };
-  } catch (error: any) {
-    console.warn('purgeBotFeedbacks notice:', error);
-    return { deletedCount: 0, error: error.message || 'Failed to purge bot feedbacks' };
+  } catch (error) {
+    return { deletedCount: 0, error: firestoreErrorMessage(error, OperationType.DELETE, 'interview_feedback') };
   }
 }

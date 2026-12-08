@@ -37,8 +37,6 @@ export interface InterviewFeedback {
   juniorTips?: string;
   submittedAt: string | number | { seconds: number; nanoseconds: number };
   collegeDomain: string;
-  userEmail?: string;
-  submittedByUid?: string;
   authorUid?: string;
   year?: number;
 }

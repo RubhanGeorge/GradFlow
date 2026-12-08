@@ -33,7 +33,7 @@ import {
 import { Bar, Doughnut, Line } from 'react-chartjs-2';
 import '../utils/chartSetup';
 import { BANGALORE_COMPANIES, ROUND_LABELS } from '../data/companies';
-import { BANGALORE_COLLEGE_DOMAINS, BANGALORE_COLLEGE_MAP, getCollegeName } from '../data/colleges';
+import { getCollegeName } from '../data/colleges';
 import { InterviewFeedback } from '../types';
 import { MovingParticlesBackground } from './MovingParticlesBackground';
 
@@ -69,6 +69,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    setSelectedCollege('ALL');
+    setFilterDifficulty('ALL');
+    setFilterRound('ALL');
+  }, [selectedCompany]);
+
   // Filter company search suggestions (prefix matching by starting letter)
   const filteredCompanySuggestions = useMemo(() => {
     const query = companySearchInput.toLowerCase().trim();
@@ -95,10 +101,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [companySearchInput]);
 
   // Feedbacks filtered by company and secondary criteria
+  const verifiedFeedbacks = useMemo(() => feedbacks.filter(feedback => feedback.feedbackType !== 'bot'), [feedbacks]);
+
   const companyFeedbacks = useMemo(() => {
-    if (selectedCompany === 'ALL') return feedbacks;
-    return feedbacks.filter(f => f.company.toLowerCase() === selectedCompany.toLowerCase());
-  }, [feedbacks, selectedCompany]);
+    if (selectedCompany === 'ALL') return verifiedFeedbacks;
+    return verifiedFeedbacks.filter(f => f.company.toLowerCase() === selectedCompany.toLowerCase());
+  }, [verifiedFeedbacks, selectedCompany]);
 
   const fullyFilteredFeedbacks = useMemo(() => {
     return companyFeedbacks.filter(f => {
@@ -118,17 +126,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
   // Available Companies with counts from database
   const companyCounts = useMemo(() => {
     const counts: { [key: string]: number } = {};
-    feedbacks.forEach(f => {
+    verifiedFeedbacks.forEach(f => {
       counts[f.company] = (counts[f.company] || 0) + 1;
     });
     return counts;
-  }, [feedbacks]);
+  }, [verifiedFeedbacks]);
 
   // Popular companies for quick-select chips
-  const popularCompanies = [
-    'Amazon', 'Goldman Sachs', 'Swiggy', 'Cred', 'Google', 
-    'Microsoft', 'Flipkart', 'Razorpay', 'Accenture', 'TCS'
-  ];
+  const collegeOptions = useMemo(() => [...new Set(companyFeedbacks
+    .map(feedback => feedback.collegeDomain)
+    .filter((domain): domain is string => Boolean(domain)))].sort(), [companyFeedbacks]);
 
   // 1. LIST OF COLLEGES IT VISITED
   const visitedColleges = useMemo(() => {
@@ -139,24 +146,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
     });
 
-    // If company has specific logged colleges, use them; otherwise provide realistic sample campus visits
-    if (Object.keys(collegeMap).length > 0) {
-      return Object.entries(collegeMap).map(([domain, count]) => ({
-        domain,
-        name: getCollegeName(domain),
-        interviewCount: count,
-        verified: true
-      }));
-    }
-
-    // High fidelity curated fallback based on company name
-    const sampleDomains = [
-      'rvce.edu.in', 'pes.edu', 'bmsce.ac.in', 'msrit.edu', 'cmrit.ac.in', 'iiitb.ac.in', 'dsce.edu.in'
-    ];
-    return sampleDomains.slice(0, 5).map(domain => ({
+    return Object.entries(collegeMap).map(([domain, count]) => ({
       domain,
       name: getCollegeName(domain),
-      interviewCount: Math.floor(Math.random() * 3) + 1,
+      interviewCount: count,
       verified: true
     }));
   }, [companyFeedbacks, selectedCompany]);
@@ -172,14 +165,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
     const total = counts.Easy + counts.Medium + counts.Hard;
     if (total === 0) {
-      // Default standard difficulty based on company profile
-      if (['Amazon', 'Google', 'Goldman Sachs', 'Cred', 'Microsoft'].includes(selectedCompany)) {
-        return { dominant: 'Hard', easyPct: 10, mediumPct: 30, hardPct: 60 };
-      }
-      if (['TCS', 'Infosys', 'Accenture', 'Wipro'].includes(selectedCompany)) {
-        return { dominant: 'Medium', easyPct: 40, mediumPct: 50, hardPct: 10 };
-      }
-      return { dominant: 'Medium', easyPct: 20, mediumPct: 55, hardPct: 25 };
+      return { dominant: 'No data', easyPct: 0, mediumPct: 0, hardPct: 0 };
     }
 
     const dominant = counts.Hard >= counts.Medium && counts.Hard >= counts.Easy 
@@ -196,24 +182,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   // 3. NUMBER OF ROUNDS & TYPICAL TIMELINE
   const companyRoundsInfo = useMemo(() => {
-    const roundsList = [
-      { round: 1, title: 'Online Assessment (OA)', desc: 'Coding problems, algorithmic speed & aptitude test', duration: '90m' },
-      { round: 2, title: 'Technical Interview 1', desc: 'Core DSA (Trees, Graphs, DP) & Problem Solving', duration: '60m' },
-      { round: 3, title: 'Technical 2 / System Design', desc: 'High/Low-level architecture, caching, concurrency & APIs', duration: '60m' },
-      { round: 4, title: 'HR & Behavioral', desc: 'Situational judgment, leadership principles & culture fit', duration: '45m' }
-    ];
-
-    if (['Google', 'Uber', 'Directi'].includes(selectedCompany)) {
-      roundsList.push({
-        round: 5,
-        title: 'Bar Raiser / Final Composite',
-        desc: 'Senior engineering director review across deep edge cases',
-        duration: '45m'
-      });
-    }
-
-    return roundsList;
-  }, [selectedCompany]);
+    const grouped = new Map<number, number[]>();
+    companyFeedbacks.forEach(feedback => {
+      const round = Number(feedback.round);
+      if (!Number.isFinite(round)) return;
+      grouped.set(round, [...(grouped.get(round) || []), feedback.durationMinutes]);
+    });
+    return [...grouped.entries()].sort(([a], [b]) => a - b).map(([round, durations]) => ({
+      round,
+      title: ROUND_LABELS[round] || `Round ${round}`,
+      desc: `${durations.length} student submission${durations.length === 1 ? '' : 's'}`,
+      duration: `${Math.round(durations.reduce((sum, duration) => sum + duration, 0) / durations.length)}m`
+    }));
+  }, [companyFeedbacks]);
 
   // 4. CONCEPTS ASKED IN OVERALL BY THE COMPANY
   const conceptsTested = useMemo(() => {
@@ -226,38 +207,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       return Array.from(conceptsSet);
     }
 
-    // Realistic core concepts based on company category
-    if (['Goldman Sachs', 'Morgan Stanley', 'JPMorgan Chase'].includes(selectedCompany)) {
-      return [
-        'Dynamic Programming & Recursion',
-        'Quantitative Aptitude & Mathematics',
-        'Logical Reasoning & Puzzles',
-        'Arrays, Strings & HashMaps',
-        'Low-Level System Design (LLD)',
-        'SQL & Query Optimization',
-        'Probability & Combinatorics'
-      ];
-    }
-    if (['Amazon', 'Swiggy', 'Cred', 'Flipkart', 'Razorpay', 'Google'].includes(selectedCompany)) {
-      return [
-        'Trees, Binary Search Trees & Heaps',
-        'Graphs, BFS/DFS & Shortest Path',
-        'Dynamic Programming & Recursion',
-        'Distributed Caching & Redis',
-        'High Throughput Concurrency',
-        'Low-Level System Design (LLD)',
-        'Database Sharding & Indexing',
-        'System Architecture Trade-offs'
-      ];
-    }
-    return [
-      'Arrays, Strings & HashMaps',
-      'Object-Oriented Programming (OOPs)',
-      'Database Management Systems (DBMS)',
-      'Operating Systems & Memory Management',
-      'Logical Reasoning & Aptitude',
-      'REST APIs & Microservices'
-    ];
+    return [];
   }, [companyFeedbacks, selectedCompany]);
 
   // 5. MOST ASKED TOPICS LIST (HORIZONTAL BAR CHART)
@@ -269,23 +219,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
       });
     });
 
-    let sortedTopics = Object.entries(topicFrequency)
+    const sortedTopics = Object.entries(topicFrequency)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8);
-
-    if (sortedTopics.length === 0) {
-      // Curated topic frequency baseline for selected company
-      sortedTopics = [
-        ['Arrays, Strings & HashMaps', 18],
-        ['Dynamic Programming & Recursion', 15],
-        ['Trees & Binary Search Trees', 14],
-        ['System Architecture & LLD', 12],
-        ['Graphs & Shortest Path', 10],
-        ['Database Indexing & SQL', 9],
-        ['High Concurrency & Caching', 8],
-        ['Object-Oriented Programming (OOPs)', 7]
-      ];
-    }
 
     return {
       labels: sortedTopics.map(([name]) => name),
@@ -333,35 +269,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   // 6. QUESTION STYLE RATIO (DOUGHNUT CHART)
   const styleRatios = useMemo(() => {
-    let tech = 0;
-    let ai = 0;
-    let apt = 0;
-    const count = companyFeedbacks.length;
-
-    if (count > 0) {
-      companyFeedbacks.forEach(f => {
-        tech += f.questionStyles?.techPercent ?? 60;
-        ai += f.questionStyles?.aiPercent ?? 20;
-        apt += f.questionStyles?.aptitudePercent ?? 20;
-      });
+    const recordsWithStyles = companyFeedbacks.filter(feedback =>
+      typeof feedback.questionStyles?.techPercent === 'number' &&
+      typeof feedback.questionStyles?.aiPercent === 'number' &&
+      typeof feedback.questionStyles?.aptitudePercent === 'number'
+    );
+    if (recordsWithStyles.length > 0) {
+      const tech = recordsWithStyles.reduce((sum, feedback) => sum + feedback.questionStyles.techPercent!, 0);
+      const ai = recordsWithStyles.reduce((sum, feedback) => sum + feedback.questionStyles.aiPercent!, 0);
+      const apt = recordsWithStyles.reduce((sum, feedback) => sum + feedback.questionStyles.aptitudePercent!, 0);
       return {
-        tech: Math.round(tech / count),
-        ai: Math.round(ai / count),
-        aptitude: Math.round(apt / count)
+        tech: Math.round(tech / recordsWithStyles.length),
+        ai: Math.round(ai / recordsWithStyles.length),
+        aptitude: Math.round(apt / recordsWithStyles.length)
       };
     }
 
-    // Company specific baseline
-    if (['Goldman Sachs', 'Morgan Stanley'].includes(selectedCompany)) {
-      return { tech: 50, ai: 10, aptitude: 40 };
-    }
-    if (['Amazon', 'Cred', 'Swiggy', 'Google'].includes(selectedCompany)) {
-      return { tech: 68, ai: 18, aptitude: 14 };
-    }
-    if (['TCS', 'Infosys', 'Accenture'].includes(selectedCompany)) {
-      return { tech: 45, ai: 15, aptitude: 40 };
-    }
-    return { tech: 60, ai: 20, aptitude: 20 };
+    return { tech: 0, ai: 0, aptitude: 0 };
   }, [companyFeedbacks, selectedCompany]);
 
   const styleDoughnutData = useMemo(() => ({
@@ -405,46 +329,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
     };
 
     companyFeedbacks.forEach(f => {
-      const y = String(f.year || '2025');
+      const timestampYear = typeof f.submittedAt === 'string' || typeof f.submittedAt === 'number'
+        ? new Date(f.submittedAt).getFullYear()
+        : f.submittedAt && typeof f.submittedAt === 'object' && 'seconds' in f.submittedAt
+          ? new Date(f.submittedAt.seconds * 1000).getFullYear()
+          : NaN;
+      const y = String(f.year || timestampYear);
       if (byYear[y]) {
-        byYear[y].tech.push(f.questionStyles?.techPercent ?? 60);
-        byYear[y].ai.push(f.questionStyles?.aiPercent ?? 20);
-        byYear[y].apt.push(f.questionStyles?.aptitudePercent ?? 20);
+        if (typeof f.questionStyles?.techPercent === 'number') byYear[y].tech.push(f.questionStyles.techPercent);
+        if (typeof f.questionStyles?.aiPercent === 'number') byYear[y].ai.push(f.questionStyles.aiPercent);
+        if (typeof f.questionStyles?.aptitudePercent === 'number') byYear[y].apt.push(f.questionStyles.aptitudePercent);
       }
     });
 
-    const hasData = Object.values(byYear).some(v => v.tech.length > 0);
-
-    let techTrend: number[];
-    let aiTrend: number[];
-    let aptTrend: number[];
-
-    if (hasData) {
-      techTrend = years.map(y => {
-        const arr = byYear[y].tech;
-        if (arr.length > 0) return Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
-        if (y === '2023') return Math.min(95, Math.round(styleRatios.tech * 1.15));
-        return styleRatios.tech;
-      });
-
-      aiTrend = years.map(y => {
-        const arr = byYear[y].ai;
-        if (arr.length > 0) return Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
-        if (y === '2023') return 0;
-        return styleRatios.ai;
-      });
-
-      aptTrend = years.map(y => {
-        const arr = byYear[y].apt;
-        if (arr.length > 0) return Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
-        if (y === '2023') return Math.max(5, 100 - techTrend[years.indexOf(y)] - aiTrend[years.indexOf(y)]);
-        return styleRatios.aptitude;
-      });
-    } else {
-      techTrend = [74, 68, 60, 54];
-      aiTrend = [0, 8, 18, 28];
-      aptTrend = [26, 24, 22, 18];
-    }
+    const average = (values: number[]) => values.length
+      ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length)
+      : null;
+    const techTrend = years.map(year => average(byYear[year].tech));
+    const aiTrend = years.map(year => average(byYear[year].ai));
+    const aptTrend = years.map(year => average(byYear[year].apt));
 
     return {
       labels: years.map(y => `Batch ${y}`),
@@ -475,7 +378,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         }
       ]
     };
-  }, [companyFeedbacks, styleRatios]);
+  }, [companyFeedbacks]);
 
   const yoyOptions = {
     responsive: true,
@@ -611,6 +514,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
 
+      {companyFeedbacks.length === 0 ? (
+        <div className="bg-white rounded-3xl border-2 border-slate-200 p-10 sm:p-14 text-center shadow-sm">
+          <Building2 className="w-12 h-12 text-slate-300 mx-auto mb-4" />
+          <h2 className="text-xl font-black text-slate-900">No placement data logged yet for this company</h2>
+          <p className="mt-2 text-sm text-slate-500 max-w-lg mx-auto">
+            Verified placement analytics appear here once students submit interview feedback for {selectedCompany}.
+          </p>
+          {openSubmitForm && (
+            <button onClick={openSubmitForm} className="mt-5 px-5 py-3 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
+              Record Interview Experience
+            </button>
+          )}
+        </div>
+      ) : (
+      <>
       {/* =========================================================================
           SELECTED RECRUITER SPOTLIGHT HERO CARD
           Shows verified visited colleges count, difficulty, duration & round count
@@ -675,7 +593,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               {companyRoundsInfo.length} Rounds
             </div>
             <div className="text-[11px] text-slate-500 font-mono">
-              OA to Final Composite
+              Reported student rounds
             </div>
           </div>
 
@@ -754,10 +672,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div>
               <h3 className="text-base sm:text-lg font-black text-[#09090B] font-sans flex items-center">
                 <Layers className="w-5 h-5 mr-2 text-[#FF5722]" />
-                Typical Number of Rounds ({companyRoundsInfo.length} Total)
+                Reported Interview Rounds ({companyRoundsInfo.length} Total)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Standard recruitment progression for {selectedCompany}
+                Rounds represented in student submissions for {selectedCompany}
               </p>
             </div>
             <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
@@ -851,7 +769,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
 
           <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Derived from 50-topic checklist data</span>
+            <span>Computed from submitted student feedback</span>
             <span>Refreshes dynamically based on selected recruiter</span>
           </div>
         </div>
@@ -908,13 +826,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <div>
             <div className="inline-flex items-center space-x-1.5 text-xs font-bold text-[#FF5722] bg-[#FF5722]/10 px-2.5 py-0.5 rounded-lg mb-1 border border-[#FF5722]/20">
               <Calendar className="w-3.5 h-3.5 text-[#FF5722]" />
-              <span>Multi-Year Evaluation Evolution (2023 - 2026)</span>
+              <span>Logged Interview Data by Batch Year</span>
             </div>
             <h3 className="text-base sm:text-xl font-black text-[#09090B] font-sans">
               Year-on-Year Interview Pattern Shift for {selectedCompany}
             </h3>
             <p className="text-xs text-slate-500">
-              Tracking how this company has adjusted evaluation criteria from pure algorithmic memorization towards system architecture, AI tools, and production efficiency.
+              Only reported question-style percentages are shown. Years without submitted feedback remain blank.
             </p>
           </div>
         </div>
@@ -923,32 +841,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <Line data={yoyData} options={yoyOptions} />
         </div>
 
-        {/* Timeline Evolutionary Diagram Callout */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <span className="text-[10px] font-mono font-bold uppercase text-slate-400">2023 Era</span>
-            <div className="text-xs font-bold text-slate-800 mt-0.5">Heavy LeetCode DSA Focus</div>
-            <p className="text-[11px] text-slate-500 mt-1">75% weight on algorithmic trivia and handwritten whiteboard code.</p>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <span className="text-[10px] font-mono font-bold uppercase text-slate-400">2024 Era</span>
-            <div className="text-xs font-bold text-slate-800 mt-0.5">AI Tools Onset & LLD</div>
-            <p className="text-[11px] text-slate-500 mt-1">Panels introduced system design trade-offs and code walkthroughs.</p>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <span className="text-[10px] font-mono font-bold uppercase text-slate-400">2025 Era</span>
-            <div className="text-xs font-bold text-slate-800 mt-0.5">Cursor & Live Refactoring</div>
-            <p className="text-[11px] text-slate-500 mt-1">Focus on prompt efficiency, debugging real microservices, and speed.</p>
-          </div>
-
-          <div className="p-3 rounded-xl bg-[#FFF3E0] border border-[#FF5722]/30">
-            <span className="text-[10px] font-mono font-bold uppercase text-[#FF5722]">2026 Current</span>
-            <div className="text-xs font-bold text-[#E64A19] mt-0.5">High-Concurrency & AI Hybrid</div>
-            <p className="text-[11px] text-slate-700 mt-1">Sub-5ms latencies, distributed queues, and AI architectural agility.</p>
-          </div>
-        </div>
       </div>
 
       {/* =========================================================================
@@ -965,7 +857,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Unfiltered technical coding problems, system design questions, and preparation warnings.
             </p>
           </div>
-          <div className="flex items-center space-x-3 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <select
+              aria-label="Filter reviews by college"
+              value={selectedCollege}
+              onChange={event => setSelectedCollege(event.target.value)}
+              className="px-3 py-1.5 bg-white border-2 border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-[#FF5722] cursor-pointer"
+            >
+              <option value="ALL">All Colleges</option>
+              {collegeOptions.map(domain => <option key={domain} value={domain}>{getCollegeName(domain)}</option>)}
+            </select>
+            <select
+              aria-label="Filter reviews by difficulty"
+              value={filterDifficulty}
+              onChange={event => setFilterDifficulty(event.target.value)}
+              className="px-3 py-1.5 bg-white border-2 border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-[#FF5722] cursor-pointer"
+            >
+              <option value="ALL">All Difficulties</option>
+              <option value="Easy">Easy</option>
+              <option value="Medium">Medium</option>
+              <option value="Hard">Hard</option>
+            </select>
             <select
               value={filterRound}
               onChange={(e) => setFilterRound(e.target.value)}
@@ -982,6 +894,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               {fullyFilteredFeedbacks.length} logs
             </span>
           </div>
+          <p className="text-[11px] text-slate-500">
+            Charts above include all logged reviews for this company. College, difficulty, and round filters apply to the review cards below.
+          </p>
         </div>
 
         {fullyFilteredFeedbacks.length === 0 ? (
@@ -1070,6 +985,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       </div>
                     )}
 
+                    {item.hrQuestions && (
+                      <div className="bg-violet-50 rounded-xl p-3 border border-violet-200 space-y-1">
+                        <div className="text-[10px] uppercase font-bold text-violet-800 tracking-wider flex items-center">
+                          <MessageSquare className="w-3 h-3 mr-1" />
+                          HR, Situational & Behavioral Questions
+                        </div>
+                        <p className="text-xs text-slate-700 leading-relaxed">{item.hrQuestions}</p>
+                      </div>
+                    )}
+
                     {/* Junior Advice */}
                     {item.juniorTips && (
                       <div className="bg-amber-50/60 rounded-xl p-3 border border-amber-200/60 space-y-1">
@@ -1103,7 +1028,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       <CheckCircle className="w-3 h-3 mr-1 text-emerald-600" />
                       Verified @{item.collegeDomain} ({getCollegeName(item.collegeDomain)})
                     </span>
-                    <span className="text-slate-500 font-medium">Batch {item.year || 2026}</span>
+                    <span className="text-slate-500 font-medium">
+                      {item.year ? `Batch ${item.year}` : 'Batch year not provided'}
+                    </span>
                   </div>
                 </div>
               );
@@ -1111,6 +1038,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 };
